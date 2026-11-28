@@ -97,6 +97,31 @@ INJECT_LABELS = {
 }
 INJECT_LABELS_REV = {v: k for k, v in INJECT_LABELS.items()}
 
+THEME_LABELS = {
+    "☀️ 浅色模式 (Light)": "light",
+    "🌙 深色模式 (Dark)": "dark",
+    "💻 跟随系统 (System)": "system",
+}
+THEME_LABELS_REV = {v: k for k, v in THEME_LABELS.items()}
+
+# 语义化双主题自适应调色板 (Light 浅色, Dark 深色)
+CLR_ROOT_BG = ("#CBD5E1", "#111827")
+CLR_BAR_BG = ("#FFFFFF", "#1E293B")
+CLR_BAR_BORDER = ("#CBD5E1", "#334155")
+CLR_CARD_SUB = ("#F1F5F9", "#0F172A")
+CLR_ENTRY_BG = ("#F8FAFC", "#0F172A")
+CLR_ENTRY_BORDER = ("#94A3B8", "#475569")
+CLR_SEC_BTN_BG = ("#E2E8F0", "#334155")
+CLR_SEC_BTN_HOVER = ("#CBD5E1", "#475569")
+CLR_SEC_BTN_TEXT = ("#1E293B", "#F8FAFC")
+CLR_TEXT_MUTED = ("#475569", "#94A3B8")
+CLR_TEXT_SUBTLE = ("#64748B", "#64748B")
+CLR_GREEN = ("#059669", "#34D399")
+CLR_AMBER = ("#D97706", "#FBBF24")
+CLR_BLUE = ("#2563EB", "#60A5FA")
+CLR_RED = ("#DC2626", "#F87171")
+CLR_LEVEL_TRACK = ("#E2E8F0", "#1E293B")
+
 CONFIGURABLE_ROLES: list[tuple[str, str]] = [
     ("ok", "⏺️ 中间 OK 确定键"),
     ("back", "↩️ 返回键 (Back)"),
@@ -175,7 +200,7 @@ class SettingsPopup(ctk.CTkToplevel):
 
         # 1. 顶部实时按键探测大屏
         monitor_card = ctk.CTkFrame(
-            parent, corner_radius=10, fg_color="#0F172A", border_width=1, border_color="#334155"
+            parent, corner_radius=10, fg_color=CLR_CARD_SUB, border_width=1, border_color=CLR_BAR_BORDER
         )
         monitor_card.grid(row=0, column=0, padx=8, pady=(6, 6), sticky="ew")
         monitor_card.grid_columnconfigure(0, weight=1)
@@ -184,7 +209,7 @@ class SettingsPopup(ctk.CTkToplevel):
             monitor_card,
             text="📡 按键实时检测：按下遥控器任意键可在此查看捕获结果...",
             font=ctk.CTkFont(size=14, weight="bold"),
-            text_color="#60A5FA",
+            text_color=CLR_BLUE,
         )
         self.live_key_banner.grid(row=0, column=0, padx=12, pady=(8, 2), sticky="w")
 
@@ -192,7 +217,7 @@ class SettingsPopup(ctk.CTkToplevel):
             monitor_card,
             text="💡 提示：若电脑尚未重启过，所有非语音键暂统一触发【回车发送】；重启一次电脑后，上下左右/返回/专键独立功能将全部自动解锁！",
             font=ctk.CTkFont(size=12),
-            text_color="#FBBF24",
+            text_color=CLR_AMBER,
         )
         self.mode_note_label.grid(row=1, column=0, padx=12, pady=(0, 8), sticky="w")
 
@@ -228,7 +253,7 @@ class SettingsPopup(ctk.CTkToplevel):
                 mapping_scroll,
                 text=f"[{bound_sig}]" if bound_sig else "默认键码",
                 font=ctk.CTkFont(family="Consolas", size=11),
-                text_color="#10B981" if bound_sig else "#64748B",
+                text_color=CLR_GREEN if bound_sig else CLR_TEXT_SUBTLE,
                 width=95,
             )
             sig_lbl.grid(row=row_idx, column=2, padx=4, pady=5)
@@ -269,8 +294,9 @@ class SettingsPopup(ctk.CTkToplevel):
             bottom_bar,
             text="↺ 恢复默认方案",
             width=116,
-            fg_color="#374151",
-            hover_color="#4B5563",
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
             command=self.app.reset_key_bindings,
         ).grid(row=0, column=2, padx=(6, 10), pady=(8, 4))
 
@@ -290,8 +316,9 @@ class SettingsPopup(ctk.CTkToplevel):
             bottom_bar,
             text="📂 浏览选择 .exe",
             width=116,
-            fg_color="#334155",
-            hover_color="#475569",
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
             command=self._browse_ai_exe,
         ).grid(row=1, column=2, padx=(6, 10), pady=4)
 
@@ -426,7 +453,18 @@ class SettingsPopup(ctk.CTkToplevel):
             self.back_mode_menu.set("系统撤销 (Ctrl+Z)")
         else:
             self.back_mode_menu.set("撤回刚说的整句话")
-        self.back_mode_menu.grid(row=4, column=1, columnspan=2, padx=8, pady=10, sticky="ew")
+        self.back_mode_menu.grid(row=4, column=1, padx=8, pady=10, sticky="ew")
+
+        ctk.CTkLabel(tab_cfg, text="界面外观主题:").grid(row=4, column=2, padx=10, pady=10, sticky="w")
+        self.theme_menu = ctk.CTkOptionMenu(
+            tab_cfg,
+            values=list(THEME_LABELS.keys()),
+            command=self._on_theme_menu_changed,
+        )
+        self.theme_menu.set(
+            THEME_LABELS_REV.get(s.appearance_mode, "☀️ 浅色模式 (Light)")
+        )
+        self.theme_menu.grid(row=4, column=3, padx=8, pady=10, sticky="ew")
 
         chk_frame = ctk.CTkFrame(tab_cfg, fg_color="transparent")
         chk_frame.grid(row=5, column=0, columnspan=4, padx=10, pady=8, sticky="ew")
@@ -460,15 +498,17 @@ class SettingsPopup(ctk.CTkToplevel):
         ctk.CTkButton(
             btn_row,
             text="📍 重置输入栏到任务栏正上方",
-            fg_color="#374151",
-            hover_color="#4B5563",
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
             command=self.app.dock_above_taskbar,
         ).pack(side="left", padx=(0, 10))
         ctk.CTkButton(
             btn_row,
             text="🔊 回放最近一次录音",
-            fg_color="#374151",
-            hover_color="#4B5563",
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
             command=self.app.play_last_audio,
         ).pack(side="left")
         ctk.CTkButton(
@@ -524,6 +564,10 @@ class SettingsPopup(ctk.CTkToplevel):
         self.app.settings.scroll_lines = lines
         self.app.settings.save()
 
+    def _on_theme_menu_changed(self, choice: str) -> None:
+        mode = THEME_LABELS.get(choice, "light")
+        self.app.apply_theme(mode)
+
     def _on_hotkey(self, choice: str) -> None:
         self.app.settings.global_hotkey = choice
         self.app.settings.save()
@@ -546,17 +590,22 @@ class SettingsPopup(ctk.CTkToplevel):
 
 
 class TaskbarVoiceBarApp(ctk.CTk):
-    BAR_WIDTH = 800
+    BAR_WIDTH = 830
     BAR_HEIGHT = 68
 
     def __init__(self) -> None:
-        super().__init__()
-
-        ctk.set_appearance_mode("dark")
+        self.settings = AppSettings.load()
+        init_mode = (
+            self.settings.appearance_mode
+            if self.settings.appearance_mode in ("light", "dark", "system")
+            else "light"
+        )
+        ctk.set_appearance_mode(init_mode)
         ctk.set_default_color_theme("blue")
 
+        super().__init__()
+
         self.own_pid = os.getpid()
-        self.settings = AppSettings.load()
         self.ui_queue: queue.Queue[tuple[str, object]] = queue.Queue()
 
         self.last_wav_bytes: bytes = b""
@@ -575,7 +624,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
         self.title("G9N9N 语音输入栏")
         self.overrideredirect(True)
         self.attributes("-topmost", True)
-        self.configure(fg_color="#111827")
+        self.configure(fg_color=CLR_ROOT_BG)
 
         self.alt_tab = AltTabSwitcher(
             on_settled=lambda: self.ui_queue.put(("alt_tab_done", None))
@@ -625,9 +674,9 @@ class TaskbarVoiceBarApp(ctk.CTk):
         outer = ctk.CTkFrame(
             self,
             corner_radius=14,
-            fg_color="#1E293B",
+            fg_color=CLR_BAR_BG,
             border_width=1,
-            border_color="#334155",
+            border_color=CLR_BAR_BORDER,
         )
         outer.pack(fill="both", expand=True, padx=2, pady=2)
         outer.grid_columnconfigure(2, weight=1)
@@ -640,7 +689,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
             top_strip,
             text="⠿ ● 搜索 G9N9N 中...",
             font=ctk.CTkFont(size=11, weight="bold"),
-            text_color="#F59E0B",
+            text_color=CLR_AMBER,
             cursor="fleur",
         )
         self.conn_label.grid(row=0, column=0, sticky="w")
@@ -649,7 +698,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
             top_strip,
             text="🎯 输出目标：请点击任意输入框",
             font=ctk.CTkFont(size=11),
-            text_color="#94A3B8",
+            text_color=CLR_TEXT_MUTED,
             cursor="fleur",
         )
         self.target_label.grid(row=0, column=1, padx=12, sticky="w")
@@ -658,7 +707,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
             top_strip,
             text="松开[语音键]上屏 · [OK]回车 · [←→]切窗 · [↑↓]滚轮",
             font=ctk.CTkFont(size=11),
-            text_color="#34D399",
+            text_color=CLR_GREEN,
             cursor="fleur",
         )
         self.hint_label.grid(row=0, column=2, sticky="e")
@@ -677,6 +726,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
             font=ctk.CTkFont(size=13, weight="bold"),
             fg_color="#2563EB",
             hover_color="#1D4ED8",
+            text_color="#FFFFFF",
             command=self.ble.toggle_pc_recording,
         )
         self.mic_btn.grid(row=1, column=0, padx=(10, 6), pady=(2, 4))
@@ -685,10 +735,10 @@ class TaskbarVoiceBarApp(ctk.CTk):
             outer,
             height=34,
             corner_radius=8,
-            fg_color="#0F172A",
-            border_color="#475569",
+            fg_color=CLR_ENTRY_BG,
+            border_color=CLR_ENTRY_BORDER,
             font=ctk.CTkFont(size=14),
-            placeholder_text="按住【语音键】说话松手即上屏 · [OK]回车发送 · [返回]整句撤回 · [←→]切窗口",
+            placeholder_text="按住【语音键】说话松手即上屏 · [OK]回车发送 · [返回]撤回 · [←→]切窗口",
         )
         self.bar_entry.grid(row=1, column=2, padx=4, pady=(2, 4), sticky="ew")
         self.bar_entry.bind("<Button-1>", self._focus_entry_for_edit, add="+")
@@ -703,6 +753,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
             font=ctk.CTkFont(size=13, weight="bold"),
             fg_color="#059669",
             hover_color="#047857",
+            text_color="#FFFFFF",
             command=self._trigger_enter_or_send,
         )
         self.fire_btn.grid(row=1, column=3, padx=(4, 4), pady=(2, 4))
@@ -713,8 +764,9 @@ class TaskbarVoiceBarApp(ctk.CTk):
             width=32,
             height=34,
             corner_radius=8,
-            fg_color="#334155",
-            hover_color="#475569",
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
             command=lambda: self._execute_remote_button("back"),
         )
         self.clear_btn.grid(row=1, column=4, padx=2, pady=(2, 4))
@@ -730,9 +782,23 @@ class TaskbarVoiceBarApp(ctk.CTk):
             corner_radius=8,
             fg_color="#4F46E5",
             hover_color="#4338CA",
+            text_color="#FFFFFF",
             font=ctk.CTkFont(size=12, weight="bold"),
             command=self.open_key_binder_window,
         ).pack(side="left", padx=(0, 3))
+
+        self.theme_btn = ctk.CTkButton(
+            ctl_box,
+            text="🌙" if self.settings.appearance_mode == "light" else "☀️",
+            width=30,
+            height=34,
+            corner_radius=8,
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
+            command=self.toggle_light_dark,
+        )
+        self.theme_btn.pack(side="left", padx=(0, 3))
 
         ctk.CTkButton(
             ctl_box,
@@ -740,8 +806,9 @@ class TaskbarVoiceBarApp(ctk.CTk):
             width=30,
             height=34,
             corner_radius=8,
-            fg_color="#334155",
-            hover_color="#475569",
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
             command=self.toggle_settings_popup,
         ).pack(side="left", padx=(0, 3))
 
@@ -751,16 +818,36 @@ class TaskbarVoiceBarApp(ctk.CTk):
             width=28,
             height=34,
             corner_radius=8,
-            fg_color="#334155",
-            hover_color="#475569",
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
             command=self.hide_bar_to_tray,
         ).pack(side="left")
 
         self.level_bar = ctk.CTkProgressBar(
-            outer, height=3, corner_radius=2, fg_color="#1E293B", progress_color="#3B82F6"
+            outer, height=3, corner_radius=2, fg_color=CLR_LEVEL_TRACK, progress_color="#3B82F6"
         )
         self.level_bar.grid(row=2, column=0, columnspan=6, padx=12, pady=(0, 3), sticky="ew")
         self.level_bar.set(0.0)
+
+    def apply_theme(self, mode: str) -> None:
+        """实时切换 Light / Dark / System 外观主题，无需重启程序。"""
+        if mode not in ("light", "dark", "system"):
+            mode = "light"
+        self.settings.appearance_mode = mode
+        self.settings.save()
+        ctk.set_appearance_mode(mode)
+        cur_effective = ctk.get_appearance_mode().lower()
+        self.theme_btn.configure(text="🌙" if cur_effective == "light" else "☀️")
+        if hasattr(self, "settings_popup") and hasattr(self.settings_popup, "theme_menu"):
+            self.settings_popup.theme_menu.set(
+                THEME_LABELS_REV.get(mode, "☀️ 浅色模式 (Light)")
+            )
+
+    def toggle_light_dark(self) -> None:
+        cur_effective = ctk.get_appearance_mode().lower()
+        next_mode = "dark" if cur_effective == "light" else "light"
+        self.apply_theme(next_mode)
 
     def _position_bar_initial(self) -> None:
         if self.settings.bar_x is not None and self.settings.bar_y is not None:
@@ -825,8 +912,8 @@ class TaskbarVoiceBarApp(ctk.CTk):
         self.remote_keys.start_learning_mode(role=role, duration_sec=15.0)
         role_cn = ROLE_DISPLAY_NAMES.get(role, role)
         msg = f"👉 请在 15 秒内按下遥控器上的【{role_cn}】进行绑定..."
-        self.hint_label.configure(text=msg, text_color="#FBBF24")
-        self.settings_popup.live_key_banner.configure(text=msg, text_color="#FBBF24")
+        self.hint_label.configure(text=msg, text_color=CLR_AMBER)
+        self.settings_popup.live_key_banner.configure(text=msg, text_color=CLR_AMBER)
         self._post_log(msg)
 
     def reset_key_bindings(self) -> None:
@@ -840,9 +927,9 @@ class TaskbarVoiceBarApp(ctk.CTk):
             act_id = DEFAULT_KEY_ACTIONS.get(role, "none")
             menu.set(ACTION_CHOICES_REV.get(act_id, "不执行动作 (禁用)"))
         for badge in self.settings_popup.sig_badges.values():
-            badge.configure(text="默认键码", text_color="#64748B")
+            badge.configure(text="默认键码", text_color=CLR_TEXT_SUBTLE)
         self.settings_popup.live_key_banner.configure(
-            text="✅ 已恢复默认【方案一 + 方案四】全套按键配置", text_color="#10B981"
+            text="✅ 已恢复默认【方案一 + 方案四】全套按键配置", text_color=CLR_GREEN
         )
 
     def _focus_entry_for_edit(self, _event=None) -> None:
@@ -1208,11 +1295,11 @@ class TaskbarVoiceBarApp(ctk.CTk):
                     self._is_connected = bool(ok)
                     if ok:
                         self.conn_label.configure(
-                            text="⠿ ● G9N9N 已就绪", text_color="#10B981"
+                            text="⠿ ● G9N9N 已就绪", text_color=CLR_GREEN
                         )
                     else:
                         self.conn_label.configure(
-                            text=f"⠿ ● {info}", text_color="#F59E0B"
+                            text=f"⠿ ● {info}", text_color=CLR_AMBER
                         )
                     self._refresh_tray_icon()
 
@@ -1220,7 +1307,6 @@ class TaskbarVoiceBarApp(ctk.CTk):
                     rec, mode_text = payload  # type: ignore[misc]
                     self._is_recording = bool(rec)
                     if rec:
-                        # 开始说话时若 Alt+Tab 还开着，先确认落入当前选中窗口！
                         if self.alt_tab.is_active:
                             self.alt_tab.confirm_now()
                         self.deiconify()
@@ -1229,7 +1315,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
                             text="🔴 收音中", fg_color="#DC2626", hover_color="#B91C1C"
                         )
                         self.level_bar.configure(progress_color="#EF4444")
-                        self.hint_label.configure(text=f"🎙️ {mode_text}", text_color="#FCA5A5")
+                        self.hint_label.configure(text=f"🎙️ {mode_text}", text_color=CLR_RED)
                     else:
                         self.mic_btn.configure(
                             text="🎙️ 说话", fg_color="#2563EB", hover_color="#1D4ED8"
@@ -1237,7 +1323,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
                         self.level_bar.configure(progress_color="#3B82F6")
                         self.level_bar.set(0.0)
                         if "正在识别" in str(mode_text):
-                            self.hint_label.configure(text="⚡ 正在识别语音...", text_color="#60A5FA")
+                            self.hint_label.configure(text="⚡ 正在识别语音...", text_color=CLR_BLUE)
                     self._refresh_tray_icon()
 
                 elif kind == "level":
@@ -1264,7 +1350,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
                         preview = text if len(text) <= 13 else (text[:12] + "…")
                         self.hint_label.configure(
                             text=f"✅ 已上屏：{preview} · [OK]回车 · [返回]撤回",
-                            text_color="#34D399",
+                            text_color=CLR_GREEN,
                         )
                     else:
                         self.bar_entry.insert("end", text)
@@ -1272,24 +1358,24 @@ class TaskbarVoiceBarApp(ctk.CTk):
                         self.attributes("-topmost", True)
                         self.hint_label.configure(
                             text=f"✨ 已暂存 ({cost*1000:.0f}ms) · 按【OK键】输出发送",
-                            text_color="#34D399",
+                            text_color=CLR_GREEN,
                         )
 
                 elif kind == "raw_key":
                     sig, key_name, is_trunc = payload  # type: ignore[misc]
                     self.settings_popup.live_key_banner.configure(
                         text=f"🟢 捕获遥控器按键：{key_name}  [{sig}]",
-                        text_color="#10B981",
+                        text_color=CLR_GREEN,
                     )
                     if is_trunc:
                         self.settings_popup.mode_note_label.configure(
                             text="⚡ 当前处于免重启脉冲模式（按键统一触发回车发送）；重启一次 Windows 后将自动解锁上下左右/返回/专键独立功能！",
-                            text_color="#FBBF24",
+                            text_color=CLR_AMBER,
                         )
                     else:
                         self.settings_popup.mode_note_label.configure(
                             text="✅ 完整多按键模式已激活：上下滚轮、左右切窗、返回撤回、底部专键唤起软件已全部生效！",
-                            text_color="#34D399",
+                            text_color=CLR_GREEN,
                         )
 
                 elif kind == "learned_key":
@@ -1299,12 +1385,12 @@ class TaskbarVoiceBarApp(ctk.CTk):
                         self.settings.save()
                         if role in self.settings_popup.sig_badges:
                             self.settings_popup.sig_badges[role].configure(
-                                text=f"[{sig}]", text_color="#10B981"
+                                text=f"[{sig}]", text_color=CLR_GREEN
                             )
                     role_cn = ROLE_DISPLAY_NAMES.get(role, role)
                     ok_msg = f"✅ 已绑定【{role_cn}】-> [{sig}]"
-                    self.hint_label.configure(text=ok_msg, text_color="#10B981")
-                    self.settings_popup.live_key_banner.configure(text=ok_msg, text_color="#10B981")
+                    self.hint_label.configure(text=ok_msg, text_color=CLR_GREEN)
+                    self.settings_popup.live_key_banner.configure(text=ok_msg, text_color=CLR_GREEN)
 
                 elif kind == "remote_btn":
                     self._execute_remote_button(str(payload))
@@ -1312,7 +1398,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
                 elif kind == "alt_tab_done":
                     self.after(80, self._track_target_window)
                     self.hint_label.configure(
-                        text=f"🪟 已切入窗口：{self.last_target_title[:14]}", text_color="#34D399"
+                        text=f"🪟 已切入窗口：{self.last_target_title[:14]}", text_color=CLR_GREEN
                     )
 
                 elif kind == "etw_status":
@@ -1320,14 +1406,14 @@ class TaskbarVoiceBarApp(ctk.CTk):
                     if st == "need_admin":
                         self.hint_label.configure(
                             text="🔑 点此授予管理员权限以启用遥控器实体键",
-                            text_color="#FBBF24",
+                            text_color=CLR_AMBER,
                             cursor="hand2",
                         )
                         self.hint_label.bind("<Button-1>", self.relaunch_as_admin)
                     elif st == "ready":
                         self.hint_label.configure(
                             text="✅ 松开[语音键]上屏 · [OK]回车 · [←→]切窗 · [↑↓]滚轮",
-                            text_color="#34D399",
+                            text_color=CLR_GREEN,
                         )
 
         except queue.Empty:
@@ -1352,6 +1438,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
     def _setup_tray(self) -> None:
         menu = pystray.Menu(
             pystray.MenuItem("显示/隐藏 任务栏语音输入条", self.toggle_bar_visibility, default=True),
+            pystray.MenuItem("☀️/🌙 切换 浅色/深色 主题", lambda icon, item: self.after(0, self.toggle_light_dark)),
             pystray.MenuItem("🎮 遥控器全按键配置", lambda icon, item: self.after(0, self.open_key_binder_window)),
             pystray.MenuItem("📍 重置到任务栏正上方", lambda icon, item: self.after(0, self.dock_above_taskbar)),
             pystray.MenuItem("⚙️ 语音与偏好设置", lambda icon, item: self.after(0, self.toggle_settings_popup)),

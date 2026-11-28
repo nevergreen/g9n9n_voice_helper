@@ -28,6 +28,8 @@ DEFAULT_KEY_ACTIONS: dict[str, str] = {
 
 @dataclass
 class AppSettings:
+    # 界面外观主题: "light" (默认浅色) | "dark" (深色) | "system" (跟随系统)
+    appearance_mode: str = "light"
     stt_engine: str = "sensevoice"
     language: str = "zh"
     inject_mode: str = "unicode"

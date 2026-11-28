@@ -90,9 +90,11 @@ def test_all_remote_roles() -> None:
 
 def test_ui_smoke() -> None:
     app = TaskbarVoiceBarApp()
-    app.after(600, app.quit_app)
+    app.after(200, lambda: app.apply_theme("dark"))
+    app.after(400, lambda: app.apply_theme("light"))
+    app.after(650, app.quit_app)
     app.mainloop()
-    print("[PASS] 任务栏语音条与全按键配置面板初始化校验通过")
+    print("[PASS] 任务栏语音条 Light/Dark 双主题实时切换与全按键配置面板校验通过")
 
 
 if __name__ == "__main__":
