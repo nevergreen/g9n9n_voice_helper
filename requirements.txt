@@ -1,0 +1,7 @@
+bleak>=0.22.0
+customtkinter>=5.2.2
+pillow>=10.0.0
+pyperclip>=1.8.2
+pystray>=0.19.5
+sherpa-onnx>=1.10.0
+SpeechRecognition>=3.10.0

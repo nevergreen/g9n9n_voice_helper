@@ -1,0 +1,22 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+
+# Local offline ASR models (auto-downloaded on first launch)
+models/
+
+# User runtime configuration & logs (contain local coordinates / optional API keys)
+config.json
+*.log
+.bthport_driver_reloaded
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
