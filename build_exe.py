@@ -88,6 +88,8 @@ def build() -> Path:
         "G9N9N语音助手",
         "--icon",
         str(icon),
+        "--add-data",
+        f"{ASSETS_DIR};assets",
         "--collect-all",
         "customtkinter",
         "--collect-all",

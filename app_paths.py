@@ -1,7 +1,5 @@
 """
 统一运行路径管理模块 (同时兼容 Python 源码运行与 PyInstaller 单文件 EXE 运行)
-当打包为单文件 EXE 时，配置与离线语音模型默认保存在 %LOCALAPPDATA%\\G9N9NVoiceHelper 下，
-这样用户把单个 EXE 拖到桌面或任意文件夹都能直接运行，不会丢失配置或重复下载模型。
 """
 
 from __future__ import annotations
@@ -13,6 +11,14 @@ import sys
 
 def is_frozen_exe() -> bool:
     return bool(getattr(sys, "frozen", False))
+
+
+def get_bundle_dir() -> Path:
+    """获取打包内嵌资源目录（如 assets/modern_theme.json）。"""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parent
 
 
 def get_exe_dir() -> Path:
@@ -34,9 +40,7 @@ def get_data_dir() -> Path:
 
 
 def get_models_dir() -> Path:
-    """优先查找 EXE 同级目录下的 models/sensevoice，其次使用 %LOCALAPPDATA%\\G9N9NVoiceHelper\\models\\sensevoice。"""
     local_candidate = get_exe_dir() / "models" / "sensevoice"
     if (local_candidate / "model.int8.onnx").exists():
         return local_candidate
-    data_models = get_data_dir() / "models" / "sensevoice"
-    return data_models
+    return get_data_dir() / "models" / "sensevoice"

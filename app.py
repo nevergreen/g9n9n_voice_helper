@@ -31,7 +31,7 @@ from PIL import Image, ImageDraw
 import pyperclip
 import pystray
 
-from app_paths import get_data_dir, get_exe_dir, is_frozen_exe
+from app_paths import get_bundle_dir, get_data_dir, get_exe_dir, is_frozen_exe
 from atvv_client import AtvvVoiceManager
 from bth_etw_listener import ROLE_DISPLAY_NAMES, is_running_as_admin
 from config_store import DEFAULT_KEY_ACTIONS, AppSettings
@@ -71,7 +71,42 @@ from window_actions import (
 )
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 SPI_GETWORKAREA = 0x0030
+
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWA_BORDER_COLOR = 34
+DWMWCP_ROUND = 2
+
+
+def apply_win11_window_chrome(hwnd: int, is_dark: bool, rounded_floating: bool = False) -> None:
+    """调用 Windows 11 原生 DWM 合成器：开启硬件抗锯齿圆角、原生投影、1px 微边框与深浅色标题栏同步。"""
+    if not hwnd:
+        return
+    try:
+        dark_val = ctypes.c_int(1 if is_dark else 0)
+        dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark_val), ctypes.sizeof(dark_val)
+        )
+        if rounded_floating:
+            corner_val = ctypes.c_int(DWMWCP_ROUND)
+            dwmapi.DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                ctypes.byref(corner_val),
+                ctypes.sizeof(corner_val),
+            )
+            # COLORREF 格式为 0x00BBGGRR: 浅色模式柔和银灰 #E4E6EB -> 0x00EBE6E4，深色模式 #362B26 -> #262B36 -> 0x00362B26
+            border_colorref = ctypes.c_uint32(0x00362B26 if is_dark else 0x00EBE6E4)
+            dwmapi.DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                ctypes.byref(border_colorref),
+                ctypes.sizeof(border_colorref),
+            )
+    except Exception:
+        pass
 
 ENGINE_LABELS = {
     "本地离线 SenseVoice (中/英/粤/日/韩)": "sensevoice",
@@ -104,23 +139,28 @@ THEME_LABELS = {
 }
 THEME_LABELS_REV = {v: k for k, v in THEME_LABELS.items()}
 
-# 语义化双主题自适应调色板 (Light 浅色, Dark 深色)
-CLR_ROOT_BG = ("#CBD5E1", "#111827")
-CLR_BAR_BG = ("#FFFFFF", "#1E293B")
-CLR_BAR_BORDER = ("#CBD5E1", "#334155")
-CLR_CARD_SUB = ("#F1F5F9", "#0F172A")
-CLR_ENTRY_BG = ("#F8FAFC", "#0F172A")
-CLR_ENTRY_BORDER = ("#94A3B8", "#475569")
-CLR_SEC_BTN_BG = ("#E2E8F0", "#334155")
-CLR_SEC_BTN_HOVER = ("#CBD5E1", "#475569")
-CLR_SEC_BTN_TEXT = ("#1E293B", "#F8FAFC")
-CLR_TEXT_MUTED = ("#475569", "#94A3B8")
-CLR_TEXT_SUBTLE = ("#64748B", "#64748B")
+# 极简现代双主题自适应调色板 (Light 温润极简浅色, Dark 静谧深色)
+CLR_ROOT_BG = ("#FCFCFD", "#181B22")
+CLR_BAR_BG = ("#FCFCFD", "#181B22")
+CLR_BAR_BORDER = ("#E6E8EC", "#262B36")
+CLR_CARD_SUB = ("#F6F7F9", "#13161D")
+CLR_ENTRY_BG = ("#F3F4F6", "#12151C")
+CLR_ENTRY_BORDER = ("#E5E7EB", "#282E3B")
+CLR_PRIMARY_BG = ("#3B6EF6", "#3B6EF6")
+CLR_PRIMARY_HOVER = ("#2958D9", "#2958D9")
+CLR_SOFT_ACCENT_BG = ("#EEF2FF", "#21293B")
+CLR_SOFT_ACCENT_HOVER = ("#E0E7FF", "#2B354C")
+CLR_SOFT_ACCENT_TEXT = ("#3730A3", "#93C5FD")
+CLR_SEC_BTN_BG = ("#F3F4F6", "#232732")
+CLR_SEC_BTN_HOVER = ("#E5E7EB", "#2E3442")
+CLR_SEC_BTN_TEXT = ("#374151", "#E5E7EB")
+CLR_TEXT_MUTED = ("#52525B", "#9CA3AF")
+CLR_TEXT_SUBTLE = ("#71717A", "#6B7280")
 CLR_GREEN = ("#059669", "#34D399")
 CLR_AMBER = ("#D97706", "#FBBF24")
 CLR_BLUE = ("#2563EB", "#60A5FA")
-CLR_RED = ("#DC2626", "#F87171")
-CLR_LEVEL_TRACK = ("#E2E8F0", "#1E293B")
+CLR_RED = ("#E11D48", "#FB7185")
+CLR_LEVEL_TRACK = ("#F1F3F6", "#20242F")
 
 CONFIGURABLE_ROLES: list[tuple[str, str]] = [
     ("ok", "⏺️ 中间 OK 确定键"),
@@ -261,11 +301,13 @@ class SettingsPopup(ctk.CTkToplevel):
 
             ctk.CTkButton(
                 mapping_scroll,
-                text="🎯绑键",
-                width=64,
+                text="绑键",
+                width=58,
                 height=28,
-                fg_color="#4F46E5",
-                hover_color="#4338CA",
+                fg_color=CLR_SOFT_ACCENT_BG,
+                hover_color=CLR_SOFT_ACCENT_HOVER,
+                text_color=CLR_SOFT_ACCENT_TEXT,
+                font=ctk.CTkFont(size=12, weight="bold"),
                 command=lambda r=role: self.app.start_key_learning(r),
             ).grid(row=row_idx, column=3, padx=(4, 8), pady=5)
 
@@ -514,8 +556,9 @@ class SettingsPopup(ctk.CTkToplevel):
         ctk.CTkButton(
             btn_row,
             text="彻底退出程序",
-            fg_color="#DC2626",
-            hover_color="#B91C1C",
+            fg_color=("#FEE2E2", "#7F1D1D"),
+            hover_color=("#FECACA", "#991B1B"),
+            text_color=("#B91C1C", "#FCA5A5"),
             command=self.app.quit_app,
         ).pack(side="right")
 
@@ -590,8 +633,8 @@ class SettingsPopup(ctk.CTkToplevel):
 
 
 class TaskbarVoiceBarApp(ctk.CTk):
-    BAR_WIDTH = 830
-    BAR_HEIGHT = 68
+    BAR_WIDTH = 820
+    BAR_HEIGHT = 66
 
     def __init__(self) -> None:
         self.settings = AppSettings.load()
@@ -601,7 +644,11 @@ class TaskbarVoiceBarApp(ctk.CTk):
             else "light"
         )
         ctk.set_appearance_mode(init_mode)
-        ctk.set_default_color_theme("blue")
+        theme_file = get_bundle_dir() / "assets" / "modern_theme.json"
+        if theme_file.exists():
+            ctk.set_default_color_theme(str(theme_file))
+        else:
+            ctk.set_default_color_theme("blue")
 
         super().__init__()
 
@@ -671,18 +718,18 @@ class TaskbarVoiceBarApp(ctk.CTk):
         self.after(120, self._ensure_bar_visible)
 
     def _build_bar_ui(self) -> None:
+        # 填充整个 DWM 原生圆角阴影窗口，避免双层框线与直角锯齿
         outer = ctk.CTkFrame(
             self,
-            corner_radius=14,
+            corner_radius=0,
             fg_color=CLR_BAR_BG,
-            border_width=1,
-            border_color=CLR_BAR_BORDER,
+            border_width=0,
         )
-        outer.pack(fill="both", expand=True, padx=2, pady=2)
+        outer.pack(fill="both", expand=True, padx=0, pady=0)
         outer.grid_columnconfigure(2, weight=1)
 
-        top_strip = ctk.CTkFrame(outer, height=18, fg_color="transparent")
-        top_strip.grid(row=0, column=0, columnspan=6, padx=12, pady=(4, 0), sticky="ew")
+        top_strip = ctk.CTkFrame(outer, height=18, fg_color="transparent", border_width=0)
+        top_strip.grid(row=0, column=0, columnspan=6, padx=14, pady=(5, 0), sticky="ew")
         top_strip.grid_columnconfigure(1, weight=1)
 
         self.conn_label = ctk.CTkLabel(
@@ -696,7 +743,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
 
         self.target_label = ctk.CTkLabel(
             top_strip,
-            text="🎯 输出目标：请点击任意输入框",
+            text="输出目标：请点击任意输入框",
             font=ctk.CTkFont(size=11),
             text_color=CLR_TEXT_MUTED,
             cursor="fleur",
@@ -707,7 +754,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
             top_strip,
             text="松开[语音键]上屏 · [OK]回车 · [←→]切窗 · [↑↓]滚轮",
             font=ctk.CTkFont(size=11),
-            text_color=CLR_GREEN,
+            text_color=CLR_TEXT_SUBTLE,
             cursor="fleur",
         )
         self.hint_label.grid(row=0, column=2, sticky="e")
@@ -721,78 +768,78 @@ class TaskbarVoiceBarApp(ctk.CTk):
             outer,
             text="🎙️ 说话",
             width=76,
-            height=34,
-            corner_radius=8,
+            height=33,
+            corner_radius=9,
             font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color="#2563EB",
-            hover_color="#1D4ED8",
+            fg_color=CLR_PRIMARY_BG,
+            hover_color=CLR_PRIMARY_HOVER,
             text_color="#FFFFFF",
             command=self.ble.toggle_pc_recording,
         )
-        self.mic_btn.grid(row=1, column=0, padx=(10, 6), pady=(2, 4))
+        self.mic_btn.grid(row=1, column=0, padx=(12, 6), pady=(3, 4))
 
         self.bar_entry = ctk.CTkEntry(
             outer,
-            height=34,
-            corner_radius=8,
+            height=33,
+            corner_radius=9,
             fg_color=CLR_ENTRY_BG,
             border_color=CLR_ENTRY_BORDER,
-            font=ctk.CTkFont(size=14),
+            font=ctk.CTkFont(size=13),
             placeholder_text="按住【语音键】说话松手即上屏 · [OK]回车发送 · [返回]撤回 · [←→]切窗口",
         )
-        self.bar_entry.grid(row=1, column=2, padx=4, pady=(2, 4), sticky="ew")
+        self.bar_entry.grid(row=1, column=2, padx=4, pady=(3, 4), sticky="ew")
         self.bar_entry.bind("<Button-1>", self._focus_entry_for_edit, add="+")
         self.bar_entry.bind("<Return>", lambda e: self._trigger_enter_or_send())
 
         self.fire_btn = ctk.CTkButton(
             outer,
-            text="⏎ 回车发送(OK)",
-            width=108,
-            height=34,
-            corner_radius=8,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color="#059669",
-            hover_color="#047857",
-            text_color="#FFFFFF",
+            text="⏎ 发送 (OK)",
+            width=96,
+            height=33,
+            corner_radius=9,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=CLR_SOFT_ACCENT_BG,
+            hover_color=CLR_SOFT_ACCENT_HOVER,
+            text_color=CLR_SOFT_ACCENT_TEXT,
             command=self._trigger_enter_or_send,
         )
-        self.fire_btn.grid(row=1, column=3, padx=(4, 4), pady=(2, 4))
+        self.fire_btn.grid(row=1, column=3, padx=(4, 3), pady=(3, 4))
 
         self.clear_btn = ctk.CTkButton(
             outer,
-            text="⏪",
+            text="⌫",
             width=32,
-            height=34,
-            corner_radius=8,
+            height=33,
+            corner_radius=9,
             fg_color=CLR_SEC_BTN_BG,
             hover_color=CLR_SEC_BTN_HOVER,
             text_color=CLR_SEC_BTN_TEXT,
             command=lambda: self._execute_remote_button("back"),
         )
-        self.clear_btn.grid(row=1, column=4, padx=2, pady=(2, 4))
+        self.clear_btn.grid(row=1, column=4, padx=2, pady=(3, 4))
 
-        ctl_box = ctk.CTkFrame(outer, fg_color="transparent")
-        ctl_box.grid(row=1, column=5, padx=(2, 8), pady=(2, 4))
+        ctl_box = ctk.CTkFrame(outer, fg_color="transparent", border_width=0)
+        ctl_box.grid(row=1, column=5, padx=(2, 10), pady=(3, 4))
 
         ctk.CTkButton(
             ctl_box,
-            text="🎮按键配置",
-            width=76,
-            height=34,
-            corner_radius=8,
-            fg_color="#4F46E5",
-            hover_color="#4338CA",
-            text_color="#FFFFFF",
-            font=ctk.CTkFont(size=12, weight="bold"),
+            text="按键",
+            width=48,
+            height=33,
+            corner_radius=9,
+            fg_color=CLR_SEC_BTN_BG,
+            hover_color=CLR_SEC_BTN_HOVER,
+            text_color=CLR_SEC_BTN_TEXT,
+            font=ctk.CTkFont(size=12),
             command=self.open_key_binder_window,
         ).pack(side="left", padx=(0, 3))
 
         self.theme_btn = ctk.CTkButton(
             ctl_box,
-            text="🌙" if self.settings.appearance_mode == "light" else "☀️",
+            text="🌙" if ctk.get_appearance_mode().lower() == "light" else "☀️",
             width=30,
-            height=34,
-            corner_radius=8,
+            height=33,
+            corner_radius=9,
             fg_color=CLR_SEC_BTN_BG,
             hover_color=CLR_SEC_BTN_HOVER,
             text_color=CLR_SEC_BTN_TEXT,
@@ -804,8 +851,8 @@ class TaskbarVoiceBarApp(ctk.CTk):
             ctl_box,
             text="⚙",
             width=30,
-            height=34,
-            corner_radius=8,
+            height=33,
+            corner_radius=9,
             fg_color=CLR_SEC_BTN_BG,
             hover_color=CLR_SEC_BTN_HOVER,
             text_color=CLR_SEC_BTN_TEXT,
@@ -816,8 +863,8 @@ class TaskbarVoiceBarApp(ctk.CTk):
             ctl_box,
             text="—",
             width=28,
-            height=34,
-            corner_radius=8,
+            height=33,
+            corner_radius=9,
             fg_color=CLR_SEC_BTN_BG,
             hover_color=CLR_SEC_BTN_HOVER,
             text_color=CLR_SEC_BTN_TEXT,
@@ -825,24 +872,46 @@ class TaskbarVoiceBarApp(ctk.CTk):
         ).pack(side="left")
 
         self.level_bar = ctk.CTkProgressBar(
-            outer, height=3, corner_radius=2, fg_color=CLR_LEVEL_TRACK, progress_color="#3B82F6"
+            outer, height=2, corner_radius=1, fg_color=CLR_LEVEL_TRACK, progress_color="#3B6EF6"
         )
-        self.level_bar.grid(row=2, column=0, columnspan=6, padx=12, pady=(0, 3), sticky="ew")
+        self.level_bar.grid(row=2, column=0, columnspan=6, padx=14, pady=(0, 3), sticky="ew")
         self.level_bar.set(0.0)
+
+    def _refresh_dwm_chrome(self) -> None:
+        is_dark = ctk.get_appearance_mode().lower() == "dark"
+        try:
+            bar_hwnd = ctypes.windll.user32.GetParent(self.winfo_id()) or self.winfo_id()
+            apply_win11_window_chrome(bar_hwnd, is_dark=is_dark, rounded_floating=True)
+        except Exception:
+            pass
+        if hasattr(self, "settings_popup"):
+            try:
+                pop_hwnd = (
+                    ctypes.windll.user32.GetParent(self.settings_popup.winfo_id())
+                    or self.settings_popup.winfo_id()
+                )
+                apply_win11_window_chrome(pop_hwnd, is_dark=is_dark, rounded_floating=False)
+            except Exception:
+                pass
 
     def apply_theme(self, mode: str) -> None:
         """实时切换 Light / Dark / System 外观主题，无需重启程序。"""
+        if self._quitting:
+            return
         if mode not in ("light", "dark", "system"):
             mode = "light"
         self.settings.appearance_mode = mode
         self.settings.save()
         ctk.set_appearance_mode(mode)
+        if self._quitting or not self.winfo_exists():
+            return
         cur_effective = ctk.get_appearance_mode().lower()
         self.theme_btn.configure(text="🌙" if cur_effective == "light" else "☀️")
         if hasattr(self, "settings_popup") and hasattr(self.settings_popup, "theme_menu"):
             self.settings_popup.theme_menu.set(
                 THEME_LABELS_REV.get(mode, "☀️ 浅色模式 (Light)")
             )
+        self._refresh_dwm_chrome()
 
     def toggle_light_dark(self) -> None:
         cur_effective = ctk.get_appearance_mode().lower()
@@ -874,6 +943,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
             self.update_idletasks()
             hwnd = ctypes.windll.user32.GetParent(self.winfo_id()) or self.winfo_id()
             ctypes.windll.user32.ShowWindow(hwnd, 5)
+            self._refresh_dwm_chrome()
             self.attributes("-topmost", True)
             self.lift()
         except Exception:
@@ -902,6 +972,8 @@ class TaskbarVoiceBarApp(ctk.CTk):
             self.relaunch_as_admin()
             return
         self.settings_popup.deiconify()
+        self.settings_popup.update_idletasks()
+        self._refresh_dwm_chrome()
         self.settings_popup.lift()
         self.settings_popup.tabs.set("🎮 遥控器按键配置")
 
@@ -1427,6 +1499,8 @@ class TaskbarVoiceBarApp(ctk.CTk):
             self.settings_popup.withdraw()
         else:
             self.settings_popup.deiconify()
+            self.settings_popup.update_idletasks()
+            self._refresh_dwm_chrome()
             self.settings_popup.lift()
 
     def play_last_audio(self) -> None:
