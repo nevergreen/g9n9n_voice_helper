@@ -23,6 +23,7 @@ import queue
 import sys
 import threading
 import time
+from tkinter import filedialog
 import winsound
 
 import customtkinter as ctk
@@ -46,6 +47,8 @@ from text_injector import (
 from window_actions import (
     ACTION_CHOICES,
     ACTION_CHOICES_REV,
+    AI_CLIENT_PRESETS,
+    AI_PRESET_CODE_TO_LABEL,
     AltTabSwitcher,
     VK_CONTROL,
     VK_DOWN,
@@ -58,6 +61,8 @@ from window_actions import (
     VK_VOLUME_DOWN,
     VK_VOLUME_MUTE,
     VK_VOLUME_UP,
+    VK_Z,
+    focus_or_launch_ai_client,
     focus_or_launch_app,
     send_backspaces,
     send_mouse_wheel,
@@ -139,7 +144,7 @@ class SettingsPopup(ctk.CTkToplevel):
         super().__init__(master)
         self.app = master
         self.title("G9N9N 任务栏语音助手 · 全按键配置与设置")
-        self.geometry("760x660")
+        self.geometry("780x700")
         self.resizable(False, False)
         self.attributes("-topmost", True)
         self.protocol("WM_DELETE_WINDOW", self.withdraw)
@@ -239,20 +244,27 @@ class SettingsPopup(ctk.CTkToplevel):
                 command=lambda r=role: self.app.start_key_learning(r),
             ).grid(row=row_idx, column=3, padx=(4, 8), pady=5)
 
-        # 3. 底部测试框与恢复默认栏
+        # 3. 底部 Home 键专属 AI 客户端选择 + 测试框栏
         bottom_bar = ctk.CTkFrame(parent, corner_radius=10)
         bottom_bar.grid(row=2, column=0, padx=8, pady=(4, 6), sticky="ew")
         bottom_bar.grid_columnconfigure(1, weight=1)
 
-        ctk.CTkLabel(bottom_bar, text="自定义启动目标:").grid(
-            row=0, column=0, padx=(10, 6), pady=(8, 4), sticky="w"
-        )
-        self.custom_target_entry = ctk.CTkEntry(
+        ctk.CTkLabel(
+            bottom_bar, text="🏠 Home键唤起 AI:", font=ctk.CTkFont(weight="bold")
+        ).grid(row=0, column=0, padx=(10, 6), pady=(8, 4), sticky="w")
+
+        self.ai_client_menu = ctk.CTkOptionMenu(
             bottom_bar,
-            placeholder_text="用于“打开自定义目标”动作，可填软件路径或网址 (如 notepad.exe)",
+            values=list(AI_CLIENT_PRESETS.keys()),
+            command=self._on_ai_client_changed,
         )
-        self.custom_target_entry.insert(0, s.custom_app_target)
-        self.custom_target_entry.grid(row=0, column=1, padx=6, pady=(8, 4), sticky="ew")
+        self.ai_client_menu.set(
+            AI_PRESET_CODE_TO_LABEL.get(
+                s.preferred_ai_client, "自动匹配已打开的 AI 客户端"
+            )
+        )
+        self.ai_client_menu.grid(row=0, column=1, padx=6, pady=(8, 4), sticky="ew")
+
         ctk.CTkButton(
             bottom_bar,
             text="↺ 恢复默认方案",
@@ -262,19 +274,89 @@ class SettingsPopup(ctk.CTkToplevel):
             command=self.app.reset_key_bindings,
         ).grid(row=0, column=2, padx=(6, 10), pady=(8, 4))
 
+        ctk.CTkLabel(bottom_bar, text="AI 程序路径(可选):").grid(
+            row=1, column=0, padx=(10, 6), pady=4, sticky="w"
+        )
+        self.custom_ai_entry = ctk.CTkEntry(
+            bottom_bar,
+            placeholder_text="可选：指定该 AI 客户端的 .exe 路径（窗口未打开时按 Home 键将自动启动它）",
+        )
+        if s.custom_ai_path:
+            self.custom_ai_entry.insert(0, s.custom_ai_path)
+        self.custom_ai_entry.bind("<FocusOut>", lambda _e: self._on_ai_client_changed())
+        self.custom_ai_entry.grid(row=1, column=1, padx=6, pady=4, sticky="ew")
+
+        ctk.CTkButton(
+            bottom_bar,
+            text="📂 浏览选择 .exe",
+            width=116,
+            fg_color="#334155",
+            hover_color="#475569",
+            command=self._browse_ai_exe,
+        ).grid(row=1, column=2, padx=(6, 10), pady=4)
+
+        ctk.CTkLabel(bottom_bar, text="其他自定义目标:").grid(
+            row=2, column=0, padx=(10, 6), pady=4, sticky="w"
+        )
+        self.custom_target_entry = ctk.CTkEntry(
+            bottom_bar,
+            placeholder_text="用于“打开自定义目标”动作，可填软件路径或网址 (如 notepad.exe)",
+        )
+        self.custom_target_entry.insert(0, s.custom_app_target)
+        self.custom_target_entry.bind("<FocusOut>", lambda _e: self._save())
+        self.custom_target_entry.grid(row=2, column=1, columnspan=2, padx=(6, 10), pady=4, sticky="ew")
+
         self.sandbox_entry = ctk.CTkEntry(
             bottom_bar,
             height=34,
             font=ctk.CTkFont(size=13),
-            placeholder_text="🧪 现场测试框：点此放置光标 -> 按【语音键】说话松手直接上屏 -> 按【返回键】整句撤回 / 按【OK键】回车发送",
+            placeholder_text="🧪 现场测试框：点此放置光标 -> 按【语音键】说话松手直接上屏 -> 按【返回键】撤回 / 按【OK键】回车发送",
         )
-        self.sandbox_entry.grid(row=1, column=0, columnspan=3, padx=10, pady=(4, 8), sticky="ew")
+        self.sandbox_entry.grid(row=3, column=0, columnspan=3, padx=10, pady=(4, 8), sticky="ew")
+
+    def _on_ai_client_changed(self, _choice: str = "") -> None:
+        label = self.ai_client_menu.get()
+        preset_tuple = AI_CLIENT_PRESETS.get(label)
+        if preset_tuple:
+            self.app.settings.preferred_ai_client = preset_tuple[0]
+        self.app.settings.custom_ai_path = self.custom_ai_entry.get().strip()
+        self.app.settings.save()
+
+    def _browse_ai_exe(self) -> None:
+        chosen = filedialog.askopenfilename(
+            parent=self,
+            title="选择要通过 Home 键唤起/启动的 AI 客户端程序",
+            filetypes=[("可执行程序或快捷方式", "*.exe *.lnk"), ("所有文件", "*.*")],
+        )
+        if chosen:
+            self.custom_ai_entry.delete(0, "end")
+            self.custom_ai_entry.insert(0, chosen)
+            self._on_ai_client_changed()
 
     def _on_role_action_changed(self, role: str) -> None:
         menu = self.action_menus[role]
         act_id = ACTION_CHOICES.get(menu.get(), "none")
         self.app.settings.key_actions[role] = act_id
+        if role == "back" and hasattr(self, "back_mode_menu"):
+            if act_id == "backspace_one":
+                self.back_mode_menu.set("每次退格删除 1 个字")
+            elif act_id == "ctrl_z":
+                self.back_mode_menu.set("系统撤销 (Ctrl+Z)")
+            elif act_id == "undo_last_speech":
+                self.back_mode_menu.set("撤回刚说的整句话")
         self.app.settings.custom_app_target = self.custom_target_entry.get().strip() or "notepad.exe"
+        self.app.settings.save()
+
+    def _on_back_mode_quick_change(self, choice: str) -> None:
+        mapping = {
+            "撤回刚说的整句话": "undo_last_speech",
+            "每次退格删除 1 个字": "backspace_one",
+            "系统撤销 (Ctrl+Z)": "ctrl_z",
+        }
+        act_id = mapping.get(choice, "undo_last_speech")
+        self.app.settings.key_actions["back"] = act_id
+        if "back" in self.action_menus:
+            self.action_menus["back"].set(ACTION_CHOICES_REV[act_id])
         self.app.settings.save()
 
     def _build_cfg_tab(self, tab_cfg) -> None:
@@ -327,8 +409,27 @@ class SettingsPopup(ctk.CTkToplevel):
         self.scroll_lbl = ctk.CTkLabel(tab_cfg, text=f"{s.scroll_lines} 行/次")
         self.scroll_lbl.grid(row=3, column=2, padx=8, pady=10, sticky="w")
 
+        ctk.CTkLabel(tab_cfg, text="返回键撤回方式:").grid(row=4, column=0, padx=10, pady=10, sticky="w")
+        self.back_mode_menu = ctk.CTkOptionMenu(
+            tab_cfg,
+            values=[
+                "撤回刚说的整句话",
+                "每次退格删除 1 个字",
+                "系统撤销 (Ctrl+Z)",
+            ],
+            command=self._on_back_mode_quick_change,
+        )
+        cur_back_act = s.key_actions.get("back", "undo_last_speech")
+        if cur_back_act == "backspace_one":
+            self.back_mode_menu.set("每次退格删除 1 个字")
+        elif cur_back_act == "ctrl_z":
+            self.back_mode_menu.set("系统撤销 (Ctrl+Z)")
+        else:
+            self.back_mode_menu.set("撤回刚说的整句话")
+        self.back_mode_menu.grid(row=4, column=1, columnspan=2, padx=8, pady=10, sticky="ew")
+
         chk_frame = ctk.CTkFrame(tab_cfg, fg_color="transparent")
-        chk_frame.grid(row=4, column=0, columnspan=4, padx=10, pady=8, sticky="ew")
+        chk_frame.grid(row=5, column=0, columnspan=4, padx=10, pady=8, sticky="ew")
 
         self.hold_until_ok_var = ctk.BooleanVar(value=s.hold_in_bar_until_ok)
         ctk.CTkCheckBox(
@@ -355,7 +456,7 @@ class SettingsPopup(ctk.CTkToplevel):
         ).pack(anchor="w", pady=5)
 
         btn_row = ctk.CTkFrame(tab_cfg, fg_color="transparent")
-        btn_row.grid(row=5, column=0, columnspan=4, padx=10, pady=(12, 4), sticky="ew")
+        btn_row.grid(row=6, column=0, columnspan=4, padx=10, pady=(12, 4), sticky="ew")
         ctk.CTkButton(
             btn_row,
             text="📍 重置输入栏到任务栏正上方",
@@ -614,7 +715,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
             corner_radius=8,
             fg_color="#334155",
             hover_color="#475569",
-            command=self._undo_last_speech_or_clear,
+            command=lambda: self._execute_remote_button("back"),
         )
         self.clear_btn.grid(row=1, column=4, padx=2, pady=(2, 4))
 
@@ -906,6 +1007,28 @@ class TaskbarVoiceBarApp(ctk.CTk):
             send_backspaces(1, target_hwnd=self.last_target_hwnd, own_pid=self.own_pid)
             self.hint_label.configure(text="⌫ 退格删除 1 字", text_color="#94A3B8")
 
+    def _backspace_single_char(self) -> None:
+        """执行【每次退格删除 1 个字】模式。"""
+        if self.bar_entry.get():
+            cur = self.bar_entry.get()
+            self.bar_entry.delete(len(cur) - 1, "end")
+            self.hint_label.configure(text="⌫ 已删栏内 1 字", text_color="#94A3B8")
+            return
+
+        if self._is_sandbox_focused():
+            cur = self.settings_popup.sandbox_entry.get()
+            if cur:
+                self.settings_popup.sandbox_entry.delete(len(cur) - 1, "end")
+            if self.last_injected_len > 0:
+                self.last_injected_len -= 1
+            self.hint_label.configure(text="⌫ 测试框已删 1 字", text_color="#94A3B8")
+            return
+
+        send_backspaces(1, target_hwnd=self.last_target_hwnd, own_pid=self.own_pid)
+        if self.last_injected_len > 0:
+            self.last_injected_len -= 1
+        self.hint_label.configure(text="⌫ 退格删除 1 字", text_color="#94A3B8")
+
     def _execute_remote_button(self, role: str) -> None:
         """根据方案一 + 方案四配置表执行对应遥控器按键动作。"""
         # 如果正处于 Alt+Tab 选窗悬停状态，按 OK 键直接确认落入选中窗口！
@@ -934,6 +1057,16 @@ class TaskbarVoiceBarApp(ctk.CTk):
             self._trigger_enter_or_send()
         elif action_id == "undo_last_speech":
             self._undo_last_speech_or_clear()
+        elif action_id == "backspace_one":
+            self._backspace_single_char()
+        elif action_id == "ctrl_z":
+            if not is_valid_external_target(user32.GetForegroundWindow(), self.own_pid) and self.last_target_hwnd:
+                from text_injector import activate_window
+                activate_window(self.last_target_hwnd)
+                time.sleep(0.02)
+            tap_combo(VK_CONTROL, VK_Z)
+            self.last_injected_len = 0
+            self.hint_label.configure(text="↩️ 已执行撤销 (Ctrl+Z)", text_color="#F59E0B")
         elif action_id == "win_switch_next":
             self.alt_tab.step(backward=False)
             self.hint_label.configure(
@@ -968,13 +1101,15 @@ class TaskbarVoiceBarApp(ctk.CTk):
         elif action_id == "arrow_down":
             tap_vk(VK_DOWN)
         elif action_id == "focus_ai":
-            found = focus_or_launch_app(
-                exe_keywords=("antigravity", "cursor", "code", "windsurf", "claude", "chatgpt"),
-                title_keywords=("antigravity", "visual studio code", "cursor", "claude", "chatgpt", "deepseek"),
+            self.settings.custom_ai_path = self.settings_popup.custom_ai_entry.get().strip()
+            found = focus_or_launch_ai_client(
+                preset_code=self.settings.preferred_ai_client,
+                custom_ai_path=self.settings.custom_ai_path,
                 own_pid=self.own_pid,
             )
+            ai_name = AI_PRESET_CODE_TO_LABEL.get(self.settings.preferred_ai_client, "AI")
             self.hint_label.configure(
-                text=f"🏠 已切至 AI/编辑器：{found[:12]}" if found else "🏠 未找到已打开的 AI/编辑器窗口",
+                text=f"🏠 已唤起 {ai_name[:10]}：{found[:12]}" if found else f"🏠 未找到已打开的 [{ai_name[:12]}] 窗口",
                 text_color="#34D399" if found else "#F59E0B",
             )
         elif action_id == "focus_browser":

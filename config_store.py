@@ -49,6 +49,10 @@ class AppSettings:
     custom_key_sigs: dict[str, str] = field(default_factory=dict)
     # 方案四自定义窗口关键词或启动路径（可选补充）
     custom_app_target: str = "notepad.exe"
+    # 主页键 (Home) 指定唤起的 AI 客户端预设代号 (如 "auto", "antigravity", "doubao", "chatgpt", "claude", "yuanbao", "kimi", "deepseek", "cursor_vscode", "custom_ai")
+    preferred_ai_client: str = "auto"
+    # 用户可选指定的 AI 客户端 .exe 路径或专属启动网址（未运行该客户端时可自动启动它）
+    custom_ai_path: str = ""
     # 兼容旧字段
     learned_ok_signature: str = ""
     learned_back_signature: str = ""

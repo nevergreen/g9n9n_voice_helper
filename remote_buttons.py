@@ -57,8 +57,12 @@ class G9N9NButtonListener:
     def _emit_button(self, role: str) -> None:
         with self._lock:
             now = time.monotonic()
-            # 方向键/滚轮允许更快的连续点按 (120ms)，确定/返回防抖 240ms
-            cooldown = 0.12 if role in ("up", "down", "left", "right", "vol_up", "vol_down") else 0.24
+            # 方向键/滚轮/返回退格允许快速连续点按 (110ms)，确定/应用切换防抖 240ms
+            cooldown = (
+                0.11
+                if role in ("up", "down", "left", "right", "back", "vol_up", "vol_down")
+                else 0.24
+            )
             if now - self._last_role_ts.get(role, 0.0) < cooldown:
                 return
             self._last_role_ts[role] = now

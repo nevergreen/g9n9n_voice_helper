@@ -42,6 +42,7 @@ VK_SHIFT = 0x10
 VK_CONTROL = 0x11
 VK_MENU = 0x12      # Alt
 VK_ESCAPE = 0x1B
+VK_Z = 0x5A
 VK_PRIOR = 0x21     # PageUp
 VK_NEXT = 0x22      # PageDown
 VK_LEFT = 0x25
@@ -67,10 +68,131 @@ kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.CloseHandle.restype = wintypes.BOOL
 
 
+# 主页键 (Home) 支持的 AI 客户端预设配置:
+# 预设名 -> (代号, 进程名关键词元组, 窗口标题关键词元组, 默认备用启动地址/命令)
+AI_CLIENT_PRESETS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = {
+    "自动匹配已打开的 AI 客户端": (
+        "auto",
+        ("antigravity", "doubao", "chatgpt", "claude", "yuanbao", "kimi", "cursor", "windsurf", "cherry studio", "chatbox"),
+        ("antigravity", "豆包", "chatgpt", "claude", "元宝", "kimi", "deepseek", "cursor", "cherry studio", "chatbox"),
+        "",
+    ),
+    "Antigravity": (
+        "antigravity",
+        ("antigravity",),
+        ("antigravity",),
+        "",
+    ),
+    "豆包 (Doubao)": (
+        "doubao",
+        ("doubao",),
+        ("豆包", "doubao"),
+        "https://www.doubao.com/chat/",
+    ),
+    "ChatGPT": (
+        "chatgpt",
+        ("chatgpt",),
+        ("chatgpt",),
+        "https://chatgpt.com",
+    ),
+    "Claude": (
+        "claude",
+        ("claude",),
+        ("claude",),
+        "https://claude.ai",
+    ),
+    "腾讯元宝": (
+        "yuanbao",
+        ("yuanbao",),
+        ("腾讯元宝", "元宝"),
+        "https://yuanbao.tencent.com",
+    ),
+    "Kimi 智能助手": (
+        "kimi",
+        ("kimi",),
+        ("kimi",),
+        "https://kimi.moonshot.cn",
+    ),
+    "DeepSeek": (
+        "deepseek",
+        ("deepseek",),
+        ("deepseek", "深度求索"),
+        "https://chat.deepseek.com",
+    ),
+    "Cursor / VS Code": (
+        "cursor_vscode",
+        ("cursor", "code"),
+        ("cursor", "visual studio code"),
+        "",
+    ),
+    "Cherry Studio / Chatbox": (
+        "cherry_chatbox",
+        ("cherry studio", "cherrystudio", "chatbox"),
+        ("cherry studio", "chatbox"),
+        "",
+    ),
+    "自定义 AI 客户端 (.exe路径/窗口名)": (
+        "custom_ai",
+        (),
+        (),
+        "",
+    ),
+}
+
+AI_PRESET_CODE_TO_LABEL: dict[str, str] = {
+    v[0]: k for k, v in AI_CLIENT_PRESETS.items()
+}
+
+
+def focus_or_launch_ai_client(
+    preset_code: str,
+    custom_ai_path: str = "",
+    own_pid: int = 0,
+) -> Optional[str]:
+    """根据用户选择的 AI 客户端预设，精准置顶对应 AI 窗口；若未打开则尝试启动自定义路径或默认入口。"""
+    custom_clean = (custom_ai_path or "").strip()
+
+    if preset_code == "custom_ai" and custom_clean:
+        stem = os.path.splitext(os.path.basename(custom_clean))[0].lower()
+        kw = (stem,) if stem else (custom_clean.lower(),)
+        return focus_or_launch_app(
+            exe_keywords=kw,
+            title_keywords=kw,
+            fallback_launch=custom_clean,
+            own_pid=own_pid,
+        )
+
+    for _label, (code, exe_kws, title_kws, default_fallback) in AI_CLIENT_PRESETS.items():
+        if code == preset_code:
+            launch_cmd = custom_clean if custom_clean else default_fallback
+            # 如果用户额外指定了本地 .exe 路径，把该 .exe 文件名也加入进程匹配列表
+            if custom_clean and os.path.exists(custom_clean):
+                stem = os.path.splitext(os.path.basename(custom_clean))[0].lower()
+                if stem and stem not in exe_kws:
+                    exe_kws = (stem,) + exe_kws
+            return focus_or_launch_app(
+                exe_keywords=exe_kws,
+                title_keywords=title_kws,
+                fallback_launch=launch_cmd,
+                own_pid=own_pid,
+            )
+
+    # 兜底使用 auto
+    _, exe_kws, title_kws, _ = AI_CLIENT_PRESETS["自动匹配已打开的 AI 客户端"]
+    return focus_or_launch_app(
+        exe_keywords=exe_kws,
+        title_keywords=title_kws,
+        fallback_launch=custom_clean,
+        own_pid=own_pid,
+    )
+
+
 # 可供界面下拉菜单选择的动作预设代号与中文名
 ACTION_CHOICES: dict[str, str] = {
     "回车发送 (Enter)": "enter_send",
-    "撤回刚说的整句 / 退格删除": "undo_last_speech",
+    "撤回刚说的整句话 (智能整句删除)": "undo_last_speech",
+    "每次退格删除 1 个字 (Backspace)": "backspace_one",
+    "系统撤销操作 (Ctrl+Z)": "ctrl_z",
     "切换下一个窗口 (Alt+Tab →)": "win_switch_next",
     "切换上一个窗口 (Alt+Shift+Tab ←)": "win_switch_prev",
     "鼠标滚轮向上翻页": "scroll_up",
@@ -82,7 +204,7 @@ ACTION_CHOICES: dict[str, str] = {
     "光标右移 (→)": "arrow_right",
     "光标上移 (↑)": "arrow_up",
     "光标下移 (↓)": "arrow_down",
-    "一键唤起 AI / 编辑器窗口": "focus_ai",
+    "一键唤起 AI 客户端 (按设置所选)": "focus_ai",
     "一键唤起 浏览器窗口": "focus_browser",
     "一键唤起 微信 / 聊天窗口": "focus_chat",
     "打开自定义目标 (关键词或路径)": "focus_custom",
