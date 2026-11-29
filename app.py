@@ -14,8 +14,6 @@ G9N9N 蓝牙语音遥控器 · 任务栏常驻语音助手 (方案一 + 方案�
 from __future__ import annotations
 
 import array
-import ctypes
-from ctypes import wintypes
 from datetime import datetime
 import os
 from pathlib import Path
@@ -24,89 +22,54 @@ import sys
 import threading
 import time
 from tkinter import filedialog
-import winsound
 
 import customtkinter as ctk
 from PIL import Image, ImageDraw
 import pyperclip
-import pystray
 
-from app_paths import get_bundle_dir, get_data_dir, get_exe_dir, is_frozen_exe
+from app_paths import IS_MAC, get_bundle_dir, get_data_dir
 from atvv_client import AtvvVoiceManager
-from bth_etw_listener import ROLE_DISPLAY_NAMES, is_running_as_admin
-from config_store import DEFAULT_KEY_ACTIONS, AppSettings
+from config_store import DEFAULT_CUSTOM_TARGET, DEFAULT_KEY_ACTIONS, AppSettings
+from g9n9n_protocol import ROLE_DISPLAY_NAMES
 from hotkey_listener import HOTKEY_PRESETS, GlobalHotkeyListener
+from platform_api import (
+    BROWSE_BTN_TEXT,
+    DOCK_RESET_TEXT,
+    FILE_DIALOG_TYPES,
+    MODE_NOTE_DEFAULT,
+    MONO_FONT,
+    PASTE_LABEL,
+    PERMISSION_PROMPT_BANNER,
+    UNDO_SHORTCUT_LABEL,
+    apply_window_chrome,
+    close_previous_instances,
+    ensure_bar_visible,
+    focus_own_entry,
+    get_foreground_target,
+    get_work_area,
+    has_input_permission,
+    init_platform_process,
+    perform_key_action,
+    play_wav_bytes,
+    refresh_system_tray,
+    request_input_permission,
+     setup_system_tray,
+    stop_system_tray,
+)
 from remote_buttons import G9N9NButtonListener
 from stt_engine import SttEngineManager, pcm16_to_wav_bytes
-from text_injector import (
-    get_window_title,
-    inject_text,
-    is_valid_external_target,
-    send_enter_to_target,
-)
+from text_injector import inject_text, send_enter_to_target
 from window_actions import (
     ACTION_CHOICES,
     ACTION_CHOICES_REV,
     AI_CLIENT_PRESETS,
     AI_PRESET_CODE_TO_LABEL,
     AltTabSwitcher,
-    VK_CONTROL,
-    VK_DOWN,
-    VK_LEFT,
-    VK_LWIN,
-    VK_RIGHT,
-    VK_SHIFT,
-    VK_TAB,
-    VK_UP,
-    VK_VOLUME_DOWN,
-    VK_VOLUME_MUTE,
-    VK_VOLUME_UP,
-    VK_Z,
     focus_or_launch_ai_client,
     focus_or_launch_app,
     send_backspaces,
     send_mouse_wheel,
-    tap_combo,
-    tap_vk,
 )
-
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
-SPI_GETWORKAREA = 0x0030
-
-DWMWA_USE_IMMERSIVE_DARK_MODE = 20
-DWMWA_WINDOW_CORNER_PREFERENCE = 33
-DWMWA_BORDER_COLOR = 34
-DWMWCP_ROUND = 2
-
-
-def apply_win11_window_chrome(hwnd: int, is_dark: bool, rounded_floating: bool = False) -> None:
-    """调用 Windows 11 原生 DWM 合成器：开启硬件抗锯齿圆角、原生投影、1px 微边框与深浅色标题栏同步。"""
-    if not hwnd:
-        return
-    try:
-        dark_val = ctypes.c_int(1 if is_dark else 0)
-        dwmapi.DwmSetWindowAttribute(
-            hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark_val), ctypes.sizeof(dark_val)
-        )
-        if rounded_floating:
-            corner_val = ctypes.c_int(DWMWCP_ROUND)
-            dwmapi.DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_WINDOW_CORNER_PREFERENCE,
-                ctypes.byref(corner_val),
-                ctypes.sizeof(corner_val),
-            )
-            # COLORREF 格式为 0x00BBGGRR: 浅色模式柔和银灰 #E4E6EB -> 0x00EBE6E4，深色模式 #362B26 -> #262B36 -> 0x00362B26
-            border_colorref = ctypes.c_uint32(0x00362B26 if is_dark else 0x00EBE6E4)
-            dwmapi.DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_BORDER_COLOR,
-                ctypes.byref(border_colorref),
-                ctypes.sizeof(border_colorref),
-            )
-    except Exception:
-        pass
 
 ENGINE_LABELS = {
     "本地离线 SenseVoice (中/英/粤/日/韩)": "sensevoice",
@@ -127,7 +90,7 @@ LANG_LABELS_REV = {v: k for k, v in LANG_LABELS.items()}
 
 INJECT_LABELS = {
     "直接输入到光标处 (Unicode)": "unicode",
-    "剪贴板 Ctrl+V 模拟粘贴 (强兼容)": "paste",
+    PASTE_LABEL: "paste",
     "仅复制到剪贴板": "clipboard_only",
 }
 INJECT_LABELS_REV = {v: k for k, v in INJECT_LABELS.items()}
@@ -174,15 +137,6 @@ CONFIGURABLE_ROLES: list[tuple[str, str]] = [
     ("netflix", "🎬 Netflix 键"),
     ("mute", "🔇 静音键 (Mute)"),
 ]
-
-
-def get_work_area() -> tuple[int, int, int, int]:
-    rect = wintypes.RECT()
-    if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
-        return rect.left, rect.top, rect.right, rect.bottom
-    w = user32.GetSystemMetrics(0)
-    h = user32.GetSystemMetrics(1)
-    return 0, 0, w, h - 48
 
 
 def create_tray_icon_image(recording: bool = False, connected: bool = True) -> Image.Image:
@@ -255,7 +209,7 @@ class SettingsPopup(ctk.CTkToplevel):
 
         self.mode_note_label = ctk.CTkLabel(
             monitor_card,
-            text="💡 提示：若电脑尚未重启过，所有非语音键暂统一触发【回车发送】；重启一次电脑后，上下左右/返回/专键独立功能将全部自动解锁！",
+            text=MODE_NOTE_DEFAULT,
             font=ctk.CTkFont(size=12),
             text_color=CLR_AMBER,
         )
@@ -292,7 +246,7 @@ class SettingsPopup(ctk.CTkToplevel):
             sig_lbl = ctk.CTkLabel(
                 mapping_scroll,
                 text=f"[{bound_sig}]" if bound_sig else "默认键码",
-                font=ctk.CTkFont(family="Consolas", size=11),
+                font=ctk.CTkFont(family=MONO_FONT, size=11),
                 text_color=CLR_GREEN if bound_sig else CLR_TEXT_SUBTLE,
                 width=95,
             )
@@ -345,9 +299,14 @@ class SettingsPopup(ctk.CTkToplevel):
         ctk.CTkLabel(bottom_bar, text="AI 程序路径(可选):").grid(
             row=1, column=0, padx=(10, 6), pady=4, sticky="w"
         )
+        ai_path_hint = (
+            "可选：指定 AI 客户端 .app 路径（窗口未打开时按 Home 键将自动启动它）"
+            if IS_MAC
+            else "可选：指定该 AI 客户端的 .exe 路径（窗口未打开时按 Home 键将自动启动它）"
+        )
         self.custom_ai_entry = ctk.CTkEntry(
             bottom_bar,
-            placeholder_text="可选：指定该 AI 客户端的 .exe 路径（窗口未打开时按 Home 键将自动启动它）",
+            placeholder_text=ai_path_hint,
         )
         if s.custom_ai_path:
             self.custom_ai_entry.insert(0, s.custom_ai_path)
@@ -356,7 +315,7 @@ class SettingsPopup(ctk.CTkToplevel):
 
         ctk.CTkButton(
             bottom_bar,
-            text="📂 浏览选择 .exe",
+            text=BROWSE_BTN_TEXT,
             width=116,
             fg_color=CLR_SEC_BTN_BG,
             hover_color=CLR_SEC_BTN_HOVER,
@@ -369,7 +328,7 @@ class SettingsPopup(ctk.CTkToplevel):
         )
         self.custom_target_entry = ctk.CTkEntry(
             bottom_bar,
-            placeholder_text="用于“打开自定义目标”动作，可填软件路径或网址 (如 notepad.exe)",
+            placeholder_text=f"用于“打开自定义目标”动作，可填应用名或网址 (如 {DEFAULT_CUSTOM_TARGET})",
         )
         self.custom_target_entry.insert(0, s.custom_app_target)
         self.custom_target_entry.bind("<FocusOut>", lambda _e: self._save())
@@ -395,7 +354,7 @@ class SettingsPopup(ctk.CTkToplevel):
         chosen = filedialog.askopenfilename(
             parent=self,
             title="选择要通过 Home 键唤起/启动的 AI 客户端程序",
-            filetypes=[("可执行程序或快捷方式", "*.exe *.lnk"), ("所有文件", "*.*")],
+            filetypes=FILE_DIALOG_TYPES,
         )
         if chosen:
             self.custom_ai_entry.delete(0, "end")
@@ -410,17 +369,19 @@ class SettingsPopup(ctk.CTkToplevel):
             if act_id == "backspace_one":
                 self.back_mode_menu.set("每次退格删除 1 个字")
             elif act_id == "ctrl_z":
-                self.back_mode_menu.set("系统撤销 (Ctrl+Z)")
+                self.back_mode_menu.set(UNDO_SHORTCUT_LABEL)
             elif act_id == "undo_last_speech":
                 self.back_mode_menu.set("撤回刚说的整句话")
-        self.app.settings.custom_app_target = self.custom_target_entry.get().strip() or "notepad.exe"
+        self.app.settings.custom_app_target = (
+            self.custom_target_entry.get().strip() or DEFAULT_CUSTOM_TARGET
+        )
         self.app.settings.save()
 
     def _on_back_mode_quick_change(self, choice: str) -> None:
         mapping = {
             "撤回刚说的整句话": "undo_last_speech",
             "每次退格删除 1 个字": "backspace_one",
-            "系统撤销 (Ctrl+Z)": "ctrl_z",
+            UNDO_SHORTCUT_LABEL: "ctrl_z",
         }
         act_id = mapping.get(choice, "undo_last_speech")
         self.app.settings.key_actions["back"] = act_id
@@ -484,7 +445,7 @@ class SettingsPopup(ctk.CTkToplevel):
             values=[
                 "撤回刚说的整句话",
                 "每次退格删除 1 个字",
-                "系统撤销 (Ctrl+Z)",
+                UNDO_SHORTCUT_LABEL,
             ],
             command=self._on_back_mode_quick_change,
         )
@@ -492,7 +453,7 @@ class SettingsPopup(ctk.CTkToplevel):
         if cur_back_act == "backspace_one":
             self.back_mode_menu.set("每次退格删除 1 个字")
         elif cur_back_act == "ctrl_z":
-            self.back_mode_menu.set("系统撤销 (Ctrl+Z)")
+            self.back_mode_menu.set(UNDO_SHORTCUT_LABEL)
         else:
             self.back_mode_menu.set("撤回刚说的整句话")
         self.back_mode_menu.grid(row=4, column=1, padx=8, pady=10, sticky="ew")
@@ -539,7 +500,7 @@ class SettingsPopup(ctk.CTkToplevel):
         btn_row.grid(row=6, column=0, columnspan=4, padx=10, pady=(12, 4), sticky="ew")
         ctk.CTkButton(
             btn_row,
-            text="📍 重置输入栏到任务栏正上方",
+            text=DOCK_RESET_TEXT,
             fg_color=CLR_SEC_BTN_BG,
             hover_color=CLR_SEC_BTN_HOVER,
             text_color=CLR_SEC_BTN_TEXT,
@@ -571,7 +532,7 @@ class SettingsPopup(ctk.CTkToplevel):
 
         tab_log.grid_columnconfigure(0, weight=1)
         tab_log.grid_rowconfigure(0, weight=1)
-        self.log_box = ctk.CTkTextbox(tab_log, font=ctk.CTkFont(family="Consolas", size=12))
+        self.log_box = ctk.CTkTextbox(tab_log, font=ctk.CTkFont(family=MONO_FONT, size=12))
         self.log_box.grid(row=0, column=0, padx=8, pady=8, sticky="nsew")
 
         tab_api.grid_columnconfigure(1, weight=1)
@@ -624,7 +585,9 @@ class SettingsPopup(ctk.CTkToplevel):
         s.hold_in_bar_until_ok = bool(self.hold_until_ok_var.get())
         s.smart_toggle = bool(self.smart_toggle_var.get())
         s.also_copy_clipboard = bool(self.also_copy_var.get())
-        s.custom_app_target = self.custom_target_entry.get().strip() or "notepad.exe"
+        s.custom_app_target = (
+            self.custom_target_entry.get().strip() or DEFAULT_CUSTOM_TARGET
+        )
         s.api_base_url = self.api_url_entry.get().strip()
         s.api_key = self.api_key_entry.get().strip()
         s.api_model = self.api_model_entry.get().strip()
@@ -666,7 +629,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
         self._quitting: bool = False
         self._drag_offset_x: int = 0
         self._drag_offset_y: int = 0
-        self._tray_icon: pystray.Icon | None = None
+        self._tray_icon: object = None
 
         self.title("G9N9N 语音输入栏")
         self.overrideredirect(True)
@@ -683,6 +646,8 @@ class TaskbarVoiceBarApp(ctk.CTk):
             on_recording_state=lambda rec, mode: self.ui_queue.put(("rec_state", (rec, mode))),
             on_audio_level=lambda lvl: self.ui_queue.put(("level", lvl)),
             on_utterance_complete=self._handle_utterance_worker,
+            cached_device_id=self.settings.last_ble_device_id,
+            on_device_remembered=self._remember_ble_device,
         )
         self.ble.smart_toggle_enabled = self.settings.smart_toggle
         self.ble.gain = self.settings.mic_gain
@@ -877,22 +842,15 @@ class TaskbarVoiceBarApp(ctk.CTk):
         self.level_bar.grid(row=2, column=0, columnspan=6, padx=14, pady=(0, 3), sticky="ew")
         self.level_bar.set(0.0)
 
+    def _remember_ble_device(self, dev_id: str) -> None:
+        self.settings.last_ble_device_id = dev_id
+        self.settings.save()
+
     def _refresh_dwm_chrome(self) -> None:
         is_dark = ctk.get_appearance_mode().lower() == "dark"
-        try:
-            bar_hwnd = ctypes.windll.user32.GetParent(self.winfo_id()) or self.winfo_id()
-            apply_win11_window_chrome(bar_hwnd, is_dark=is_dark, rounded_floating=True)
-        except Exception:
-            pass
+        apply_window_chrome(self, is_dark=is_dark, rounded_floating=True)
         if hasattr(self, "settings_popup"):
-            try:
-                pop_hwnd = (
-                    ctypes.windll.user32.GetParent(self.settings_popup.winfo_id())
-                    or self.settings_popup.winfo_id()
-                )
-                apply_win11_window_chrome(pop_hwnd, is_dark=is_dark, rounded_floating=False)
-            except Exception:
-                pass
+            apply_window_chrome(self.settings_popup, is_dark=is_dark, rounded_floating=False)
 
     def apply_theme(self, mode: str) -> None:
         """实时切换 Light / Dark / System 外观主题，无需重启程序。"""
@@ -938,39 +896,20 @@ class TaskbarVoiceBarApp(ctk.CTk):
         self.attributes("-topmost", True)
 
     def _ensure_bar_visible(self) -> None:
-        try:
-            self.deiconify()
-            self.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(self.winfo_id()) or self.winfo_id()
-            ctypes.windll.user32.ShowWindow(hwnd, 5)
-            self._refresh_dwm_chrome()
-            self.attributes("-topmost", True)
-            self.lift()
-        except Exception:
-            pass
+        is_dark = ctk.get_appearance_mode().lower() == "dark"
+        ensure_bar_visible(self, is_dark=is_dark)
 
     def relaunch_as_admin(self, _event=None) -> None:
-        if is_running_as_admin():
+        if has_input_permission():
             return
-        if is_frozen_exe():
-            exe_path = str(Path(sys.executable).resolve())
-            res = ctypes.windll.shell32.ShellExecuteW(
-                None, "runas", exe_path, "", str(get_exe_dir()), 1
-            )
-        else:
-            pyw = str(Path(sys.executable).with_name("pythonw.exe"))
-            if not Path(pyw).exists():
-                pyw = sys.executable
-            script = f'"{Path(__file__).resolve()}"'
-            workdir = str(Path(__file__).resolve().parent)
-            res = ctypes.windll.shell32.ShellExecuteW(None, "runas", pyw, script, workdir, 1)
-        if int(res) > 32:
+        if request_input_permission(Path(__file__).resolve()):
             self.quit_app()
 
     def open_key_binder_window(self) -> None:
-        if not is_running_as_admin():
+        if not has_input_permission():
             self.relaunch_as_admin()
-            return
+            if not IS_MAC:
+                return
         self.settings_popup.deiconify()
         self.settings_popup.update_idletasks()
         self._refresh_dwm_chrome()
@@ -978,9 +917,10 @@ class TaskbarVoiceBarApp(ctk.CTk):
         self.settings_popup.tabs.set("🎮 遥控器按键配置")
 
     def start_key_learning(self, role: str = "ok") -> None:
-        if not is_running_as_admin():
+        if not has_input_permission():
             self.relaunch_as_admin()
-            return
+            if not IS_MAC:
+                return
         self.remote_keys.start_learning_mode(role=role, duration_sec=15.0)
         role_cn = ROLE_DISPLAY_NAMES.get(role, role)
         msg = f"👉 请在 15 秒内按下遥控器上的【{role_cn}】进行绑定..."
@@ -1005,13 +945,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
         )
 
     def _focus_entry_for_edit(self, _event=None) -> None:
-        try:
-            hwnd = ctypes.windll.user32.GetParent(self.winfo_id()) or self.winfo_id()
-            ctypes.windll.user32.SetForegroundWindow(hwnd)
-            self.focus_force()
-            self.bar_entry.focus_set()
-        except Exception:
-            pass
+        focus_own_entry(self, self.bar_entry)
 
     def _start_drag(self, event) -> None:
         self._drag_offset_x = event.x_root - self.winfo_x()
@@ -1030,11 +964,10 @@ class TaskbarVoiceBarApp(ctk.CTk):
     def _track_target_window(self) -> None:
         try:
             if not self.alt_tab.is_active:
-                fg = user32.GetForegroundWindow()
-                if is_valid_external_target(fg, self.own_pid):
-                    if fg != self.last_target_hwnd:
-                        self.last_target_hwnd = fg
-                    title = get_window_title(fg)
+                target_id, title = get_foreground_target(self.own_pid)
+                if target_id:
+                    if target_id != self.last_target_hwnd:
+                        self.last_target_hwnd = target_id
                     if title:
                         short = title if len(title) <= 22 else (title[:21] + "…")
                         if short != self.last_target_title:
@@ -1159,11 +1092,11 @@ class TaskbarVoiceBarApp(ctk.CTk):
         if self.last_injected_len > 0:
             n = self.last_injected_len
             self.last_injected_len = 0
-            send_backspaces(n, target_hwnd=self.last_target_hwnd, own_pid=self.own_pid)
+            send_backspaces(n, self.last_target_hwnd, self.own_pid)
             self.hint_label.configure(text=f"⏪ 已整句撤回刚说的 {n} 个字！", text_color="#F59E0B")
             self._post_log(f"返回键触发：已整句退格撤回 {n} 个字符")
         else:
-            send_backspaces(1, target_hwnd=self.last_target_hwnd, own_pid=self.own_pid)
+            send_backspaces(1, self.last_target_hwnd, self.own_pid)
             self.hint_label.configure(text="⌫ 退格删除 1 字", text_color="#94A3B8")
 
     def _backspace_single_char(self) -> None:
@@ -1183,14 +1116,13 @@ class TaskbarVoiceBarApp(ctk.CTk):
             self.hint_label.configure(text="⌫ 测试框已删 1 字", text_color="#94A3B8")
             return
 
-        send_backspaces(1, target_hwnd=self.last_target_hwnd, own_pid=self.own_pid)
+        send_backspaces(1, self.last_target_hwnd, self.own_pid)
         if self.last_injected_len > 0:
             self.last_injected_len -= 1
         self.hint_label.configure(text="⌫ 退格删除 1 字", text_color="#94A3B8")
 
     def _execute_remote_button(self, role: str) -> None:
         """根据方案一 + 方案四配置表执行对应遥控器按键动作。"""
-        # 如果正处于 Alt+Tab 选窗悬停状态，按 OK 键直接确认落入选中窗口！
         if self.alt_tab.is_active:
             if role == "ok":
                 self.alt_tab.confirm_now()
@@ -1202,10 +1134,10 @@ class TaskbarVoiceBarApp(ctk.CTk):
                 return
 
         if role == "vol_up":
-            tap_vk(VK_VOLUME_UP)
+            perform_key_action("vol_up")
             return
         if role == "vol_down":
-            tap_vk(VK_VOLUME_DOWN)
+            perform_key_action("vol_down")
             return
 
         action_id = self.settings.key_actions.get(role, DEFAULT_KEY_ACTIONS.get(role, "none"))
@@ -1219,13 +1151,9 @@ class TaskbarVoiceBarApp(ctk.CTk):
         elif action_id == "backspace_one":
             self._backspace_single_char()
         elif action_id == "ctrl_z":
-            if not is_valid_external_target(user32.GetForegroundWindow(), self.own_pid) and self.last_target_hwnd:
-                from text_injector import activate_window
-                activate_window(self.last_target_hwnd)
-                time.sleep(0.02)
-            tap_combo(VK_CONTROL, VK_Z)
+            perform_key_action("undo", self.last_target_hwnd, self.own_pid)
             self.last_injected_len = 0
-            self.hint_label.configure(text="↩️ 已执行撤销 (Ctrl+Z)", text_color="#F59E0B")
+            self.hint_label.configure(text=f"↩️ 已执行{UNDO_SHORTCUT_LABEL}", text_color="#F59E0B")
         elif action_id == "win_switch_next":
             self.alt_tab.step(backward=False)
             self.hint_label.configure(
@@ -1237,28 +1165,22 @@ class TaskbarVoiceBarApp(ctk.CTk):
                 text="🪟 切换窗口 ← (连按左右挑窗口，按OK或停顿自动进入)", text_color="#60A5FA"
             )
         elif action_id == "scroll_up":
-            send_mouse_wheel(120 * max(1, self.settings.scroll_lines))
+            send_mouse_wheel(max(1, self.settings.scroll_lines))
             self.hint_label.configure(text="⬆️ 滚轮向上翻页", text_color="#94A3B8")
         elif action_id == "scroll_down":
-            send_mouse_wheel(-120 * max(1, self.settings.scroll_lines))
+            send_mouse_wheel(-max(1, self.settings.scroll_lines))
             self.hint_label.configure(text="⬇️ 滚轮向下翻页", text_color="#94A3B8")
         elif action_id == "tab_next":
-            tap_combo(VK_CONTROL, VK_TAB)
+            perform_key_action("tab_next")
             self.hint_label.configure(text="📑 切换右标签页", text_color="#60A5FA")
         elif action_id == "tab_prev":
-            tap_combo(VK_CONTROL, VK_SHIFT, VK_TAB)
+            perform_key_action("tab_prev")
             self.hint_label.configure(text="📑 切换左标签页", text_color="#60A5FA")
         elif action_id == "task_view":
-            tap_combo(VK_LWIN, VK_TAB)
+            perform_key_action("task_view")
             self.hint_label.configure(text="🖥️ 已呼出全局任务视图", text_color="#60A5FA")
-        elif action_id == "arrow_left":
-            tap_vk(VK_LEFT)
-        elif action_id == "arrow_right":
-            tap_vk(VK_RIGHT)
-        elif action_id == "arrow_up":
-            tap_vk(VK_UP)
-        elif action_id == "arrow_down":
-            tap_vk(VK_DOWN)
+        elif action_id in ("arrow_left", "arrow_right", "arrow_up", "arrow_down"):
+            perform_key_action(action_id)
         elif action_id == "focus_ai":
             self.settings.custom_ai_path = self.settings_popup.custom_ai_entry.get().strip()
             found = focus_or_launch_ai_client(
@@ -1273,8 +1195,8 @@ class TaskbarVoiceBarApp(ctk.CTk):
             )
         elif action_id == "focus_browser":
             found = focus_or_launch_app(
-                exe_keywords=("msedge", "chrome", "firefox", "arc", "brave", "quark"),
-                title_keywords=("edge", "chrome", "firefox"),
+                exe_keywords=("msedge", "chrome", "firefox", "arc", "brave", "safari", "quark"),
+                title_keywords=("edge", "chrome", "firefox", "safari", "arc"),
                 fallback_launch="https://www.bing.com",
                 own_pid=self.own_pid,
             )
@@ -1294,16 +1216,17 @@ class TaskbarVoiceBarApp(ctk.CTk):
                 text_color="#34D399" if found else "#F59E0B",
             )
         elif action_id == "focus_custom":
-            kw = (self.settings.custom_app_target or "notepad.exe").strip()
+            kw = (self.settings.custom_app_target or DEFAULT_CUSTOM_TARGET).strip()
+            stem = kw.lower().replace(".exe", "").replace(".app", "")
             found = focus_or_launch_app(
-                exe_keywords=(kw.lower().replace(".exe", ""),),
-                title_keywords=(kw.lower(),),
+                exe_keywords=(stem,),
+                title_keywords=(stem,),
                 fallback_launch=kw,
                 own_pid=self.own_pid,
             )
             self.hint_label.configure(text=f"🚀 已唤起：{found or kw}", text_color="#34D399")
         elif action_id == "vol_mute":
-            tap_vk(VK_VOLUME_MUTE)
+            perform_key_action("vol_mute")
             self.hint_label.configure(text="🔇 静音切换", text_color="#94A3B8")
 
     def fire_bar_text(self) -> None:
@@ -1390,9 +1313,9 @@ class TaskbarVoiceBarApp(ctk.CTk):
                         self.hint_label.configure(text=f"🎙️ {mode_text}", text_color=CLR_RED)
                     else:
                         self.mic_btn.configure(
-                            text="🎙️ 说话", fg_color="#2563EB", hover_color="#1D4ED8"
+                            text="🎙️ 说话", fg_color=CLR_PRIMARY_BG, hover_color=CLR_PRIMARY_HOVER
                         )
-                        self.level_bar.configure(progress_color="#3B82F6")
+                        self.level_bar.configure(progress_color="#3B6EF6")
                         self.level_bar.set(0.0)
                         if "正在识别" in str(mode_text):
                             self.hint_label.configure(text="⚡ 正在识别语音...", text_color=CLR_BLUE)
@@ -1477,7 +1400,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
                     st, _msg = payload  # type: ignore[misc]
                     if st == "need_admin":
                         self.hint_label.configure(
-                            text="🔑 点此授予管理员权限以启用遥控器实体键",
+                            text=PERMISSION_PROMPT_BANNER,
                             text_color=CLR_AMBER,
                             cursor="hand2",
                         )
@@ -1507,34 +1430,15 @@ class TaskbarVoiceBarApp(ctk.CTk):
         if not self.last_wav_bytes:
             self._post_log("暂无录音可回放")
             return
-        winsound.PlaySound(self.last_wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC)
+        play_wav_bytes(self.last_wav_bytes)
 
     def _setup_tray(self) -> None:
-        menu = pystray.Menu(
-            pystray.MenuItem("显示/隐藏 任务栏语音输入条", self.toggle_bar_visibility, default=True),
-            pystray.MenuItem("☀️/🌙 切换 浅色/深色 主题", lambda icon, item: self.after(0, self.toggle_light_dark)),
-            pystray.MenuItem("🎮 遥控器全按键配置", lambda icon, item: self.after(0, self.open_key_binder_window)),
-            pystray.MenuItem("📍 重置到任务栏正上方", lambda icon, item: self.after(0, self.dock_above_taskbar)),
-            pystray.MenuItem("⚙️ 语音与偏好设置", lambda icon, item: self.after(0, self.toggle_settings_popup)),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("彻底退出", self.quit_app),
-        )
-        self._tray_icon = pystray.Icon(
-            "g9n9n_taskbar_voice",
-            create_tray_icon_image(False, False),
-            "G9N9N 任务栏语音助手 (方案一+方案四)",
-            menu,
-        )
-        threading.Thread(target=self._tray_icon.run, daemon=True, name="TrayThread").start()
+        self._tray_icon = setup_system_tray(self, create_tray_icon_image)
 
     def _refresh_tray_icon(self) -> None:
-        if self._tray_icon is not None:
-            try:
-                self._tray_icon.icon = create_tray_icon_image(
-                    self._is_recording, self._is_connected
-                )
-            except Exception:
-                pass
+        refresh_system_tray(
+            self._tray_icon, self._is_recording, self._is_connected, create_tray_icon_image
+        )
 
     def toggle_bar_visibility(self, icon=None, item=None) -> None:
         def _do():
@@ -1549,7 +1453,7 @@ class TaskbarVoiceBarApp(ctk.CTk):
 
     def hide_bar_to_tray(self) -> None:
         self.withdraw()
-        self._post_log("输入栏已收起至右下角任务栏托盘")
+        self._post_log("输入栏已收起至系统托盘 / 菜单栏")
 
     def quit_app(self, icon=None, item=None) -> None:
         self._quitting = True
@@ -1557,32 +1461,8 @@ class TaskbarVoiceBarApp(ctk.CTk):
         self.hotkey.stop()
         self.remote_keys.stop()
         self.ble.stop_background()
-        if self._tray_icon is not None:
-            try:
-                self._tray_icon.stop()
-            except Exception:
-                pass
+        stop_system_tray(self._tray_icon)
         self.after(0, self.destroy)
-
-
-def _close_previous_instances() -> None:
-    """启动前自动查找并关闭已有的旧实例窗口，兼容单文件 EXE 与源码模式，避免蓝牙双开冲突。"""
-    try:
-        old_hwnd = user32.FindWindowW(None, "G9N9N 语音输入栏")
-        if old_hwnd:
-            old_pid = wintypes.DWORD(0)
-            user32.GetWindowThreadProcessId(old_hwnd, ctypes.byref(old_pid))
-            if old_pid.value and old_pid.value != os.getpid():
-                PROCESS_TERMINATE = 0x0001
-                h_proc = ctypes.windll.kernel32.OpenProcess(
-                    PROCESS_TERMINATE, False, old_pid.value
-                )
-                if h_proc:
-                    ctypes.windll.kernel32.TerminateProcess(h_proc, 0)
-                    ctypes.windll.kernel32.CloseHandle(h_proc)
-                    time.sleep(0.25)
-    except Exception:
-        pass
 
 
 def main() -> None:
@@ -1592,12 +1472,8 @@ def main() -> None:
     if sys.stderr is None:
         sys.stderr = sys.stdout
 
-    _close_previous_instances()
-
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
+    close_previous_instances()
+    init_platform_process()
 
     app = TaskbarVoiceBarApp()
     app.mainloop()

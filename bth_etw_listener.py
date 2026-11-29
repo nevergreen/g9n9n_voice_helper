@@ -38,88 +38,12 @@ ETW_SESSION_NAME = "G9N9NVoiceBarBthEtw"
 BTHPORT_REG_PATH = r"SYSTEM\CurrentControlSet\Services\BthPort\Parameters"
 PACKET_LOG_PATH = Path(__file__).resolve().parent / "etw_packets.log"
 
-ROLE_DISPLAY_NAMES: dict[str, str] = {
-    "ok": "中间 OK 确定键",
-    "back": "返回键 (←)",
-    "up": "方向键 上 (↑)",
-    "down": "方向键 下 (↓)",
-    "left": "方向键 左 (←)",
-    "right": "方向键 右 (→)",
-    "home": "主页键 (🏠)",
-    "youtube": "YouTube 专键",
-    "netflix": "Netflix 专键",
-    "mute": "静音键 (🔇)",
-    "vol_up": "音量 +",
-    "vol_down": "音量 -",
-}
-
-# Consumer Control 16-bit Usage -> role
-CONSUMER_USAGE_TO_ROLE: dict[int, str] = {
-    0x0041: "ok",
-    0x0080: "ok",
-    0x0224: "back",
-    0x0042: "up",
-    0x0043: "down",
-    0x0044: "left",
-    0x0045: "right",
-    0x0223: "home",
-    0x0077: "youtube",
-    0x0078: "netflix",
-    0x00E2: "mute",
-    0x00E9: "vol_up",
-    0x00EA: "vol_down",
-}
-
-# G9N9N 8-byte key index -> role
-INDEX_TO_ROLE: dict[int, str] = {
-    0x07: "ok",
-    0x0B: "back",
-    0x03: "up",
-    0x04: "down",
-    0x05: "left",
-    0x06: "right",
-    0x0A: "home",
-    0x0E: "youtube",
-    0x0F: "netflix",
-    0x08: "mute",
-    0x0C: "vol_up",
-    0x0D: "vol_down",
-}
-
-
-def decode_g9n9n_payload_role(val: bytes) -> Optional[str]:
-    """将 G9N9N 的各种 HID 原始字节报告解码为统一的按键角色代号 (role)。"""
-    n = len(val)
-    if n == 0:
-        return None
-    # 1. 8字节索引报告 [idx, 0, 0, 0, 0, 0, 0, 0]
-    if n == 8 and all(b == 0 for b in val[1:]):
-        return INDEX_TO_ROLE.get(val[0])
-    # 2. 2字节 Consumer Usage 小端报告 [u_lo, u_hi]
-    if n == 2:
-        usage = struct.unpack("<H", val)[0]
-        return CONSUMER_USAGE_TO_ROLE.get(usage)
-    # 3. 3字节或4字节带 ReportID=2 的 Consumer Usage 报告 [0x02, u_lo, u_hi, ...]
-    if n in (3, 4) and val[0] == 0x02:
-        usage = struct.unpack("<H", val[1:3])[0]
-        return CONSUMER_USAGE_TO_ROLE.get(usage)
-    # 4. 3字节带 ReportID=1 的索引报告 [0x01, idx, 0x00]
-    if n == 3 and val[0] == 0x01 and val[2] == 0x00:
-        return INDEX_TO_ROLE.get(val[1])
-    # 5. 标准 8字节键盘报告兜底
-    if n == 8 and val[0] == 0 and val[1] == 0:
-        kc = val[2]
-        kb_map = {
-            0x28: "ok",
-            0x58: "ok",
-            0x29: "back",
-            0x52: "up",
-            0x51: "down",
-            0x50: "left",
-            0x4F: "right",
-        }
-        return kb_map.get(kc)
-    return None
+from g9n9n_protocol import (
+    CONSUMER_USAGE_TO_ROLE,
+    INDEX_TO_ROLE,
+    ROLE_DISPLAY_NAMES,
+    decode_g9n9n_payload_role,
+)
 
 
 class GUID(ctypes.Structure):

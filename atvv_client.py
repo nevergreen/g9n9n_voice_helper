@@ -1,38 +1,37 @@
 """
-Google ATVV (Android TV Voice over BLE) 协议与 IMA ADPCM 解码客户端
-专为 Windows 11 + Chromecast with Google TV 语音遥控器 (Model G9N9N) 设计。
-底层直接调用 Windows WinRT BluetoothLEDevice / GATT 接口，无需第三方蓝牙驱动。
+Google ATVV (Android TV Voice over BLE) 协议与 IMA ADPCM 跨平台解码客户端
+同时支持 Windows (WinRT GATT) 与 macOS (CoreBluetooth + Bleak)。
 """
 
 from __future__ import annotations
 
 import array
 import asyncio
+from dataclasses import dataclass
 import math
 import struct
 import threading
 import time
-from dataclasses import dataclass
 from typing import Callable, Optional
-from uuid import UUID
 
-from winrt.windows.devices.bluetooth import (
-    BluetoothCacheMode,
-    BluetoothConnectionStatus,
-    BluetoothLEDevice,
+from g9n9n_protocol import (
+    ATVV_AUDIO_UUID,
+    ATVV_CONTROL_UUID,
+    ATVV_SERVICE_UUID,
+    ATVV_TX_UUID,
 )
-from winrt.windows.devices.bluetooth.genericattributeprofile import (
-    GattClientCharacteristicConfigurationDescriptorValue,
-    GattCommunicationStatus,
-)
-from winrt.windows.devices.enumeration import DeviceInformation
-from winrt.windows.storage.streams import DataReader, DataWriter
+from platform_api import PlatformBleSession, discover_platform_atvv_remotes
 
-# Google ATVV Vendor GATT UUIDs
-ATVV_SERVICE_UUID = UUID("ab5e0001-5a21-4f05-bc7d-af01f617b664")
-ATVV_TX_UUID = UUID("ab5e0002-5a21-4f05-bc7d-af01f617b664")
-ATVV_AUDIO_UUID = UUID("ab5e0003-5a21-4f05-bc7d-af01f617b664")
-ATVV_CONTROL_UUID = UUID("ab5e0004-5a21-4f05-bc7d-af01f617b664")
+__all__ = [
+    "ATVV_SERVICE_UUID",
+    "ATVV_TX_UUID",
+    "ATVV_AUDIO_UUID",
+    "ATVV_CONTROL_UUID",
+    "ImaAdpcmDecoder",
+    "RemoteDeviceInfo",
+    "discover_atvv_remotes",
+    "AtvvVoiceManager",
+]
 
 # Control Notification Opcodes (Remote -> Host on AB5E0004)
 OPCODE_AUDIO_STOP = 0x00
@@ -143,76 +142,23 @@ class ImaAdpcmDecoder:
 @dataclass
 class RemoteDeviceInfo:
     name: str
-    address: int
+    address: int | str
     formatted_address: str
     is_connected: bool
 
 
-def format_bt_address(address: int) -> str:
-    hex_str = f"{address:012X}"
-    return ":".join(hex_str[i : i + 2] for i in range(0, 12, 2))
-
-
-def _read_ibuffer(buf) -> bytes:
-    reader = DataReader.from_buffer(buf)
-    length = reader.unconsumed_buffer_length
-    if length == 0:
-        return b""
-    raw = bytearray(length)
-    reader.read_bytes(raw)
-    return bytes(raw)
-
-
-def _make_ibuffer(data: bytes):
-    writer = DataWriter()
-    writer.write_bytes(data)
-    return writer.detach_buffer()
-
-
-async def discover_atvv_remotes() -> list[RemoteDeviceInfo]:
-    """扫描系统中已配对且包含 ATVV 语音服务或名为 Chromecast Remote 的 BLE 设备。"""
-    selector = BluetoothLEDevice.get_device_selector_from_pairing_state(True)
-    infos = await DeviceInformation.find_all_async_aqs_filter(selector)
-    candidates: dict[int, RemoteDeviceInfo] = {}
-
-    for info in infos:
-        try:
-            dev = await BluetoothLEDevice.from_id_async(info.id)
-            if dev is None:
-                continue
-            addr = dev.bluetooth_address
-            if addr == 0:
-                continue
-            name = (info.name or dev.name or "").strip()
-            connected = dev.connection_status == BluetoothConnectionStatus.CONNECTED
-
-            # 检查名称或缓存的 ATVV GATT 服务
-            is_match = any(
-                kw in name.lower()
-                for kw in ("chromecast", "g9n9n", "google tv", "remote", "atv")
-            )
-            if not is_match:
-                res = await dev.get_gatt_services_for_uuid_with_cache_mode_async(
-                    ATVV_SERVICE_UUID, BluetoothCacheMode.CACHED
-                )
-                if res.status == GattCommunicationStatus.SUCCESS and len(res.services) > 0:
-                    is_match = True
-
-            if is_match:
-                prev = candidates.get(addr)
-                if prev is None or (connected and not prev.is_connected):
-                    candidates[addr] = RemoteDeviceInfo(
-                        name=name or "ATVV Voice Remote",
-                        address=addr,
-                        formatted_address=format_bt_address(addr),
-                        is_connected=connected,
-                    )
-        except Exception:
-            continue
-
-    result = list(candidates.values())
-    result.sort(key=lambda d: (not d.is_connected, d.name))
-    return result
+async def discover_atvv_remotes(cached_id: str = "") -> list[RemoteDeviceInfo]:
+    """跨平台扫描系统中已配对或已连接的 G9N9N / ATVV 语音遥控器。"""
+    raw_items = await discover_platform_atvv_remotes(cached_id=cached_id)
+    return [
+        RemoteDeviceInfo(
+            name=item["name"],
+            address=item["address"],
+            formatted_address=item["formatted_address"],
+            is_connected=bool(item["is_connected"]),
+        )
+        for item in raw_items
+    ]
 
 
 class AtvvVoiceManager:
@@ -232,12 +178,16 @@ class AtvvVoiceManager:
         on_recording_state: Optional[Callable[[bool, str], None]] = None,
         on_audio_level: Optional[Callable[[float], None]] = None,
         on_utterance_complete: Optional[Callable[[array.array, int, float], None]] = None,
+        cached_device_id: str = "",
+        on_device_remembered: Optional[Callable[[str], None]] = None,
     ) -> None:
         self.on_log = on_log or (lambda msg: None)
         self.on_connection_change = on_connection_change or (lambda ok, info: None)
         self.on_recording_state = on_recording_state or (lambda rec, mode: None)
         self.on_audio_level = on_audio_level or (lambda lvl: None)
         self.on_utterance_complete = on_utterance_complete or (lambda pcm, sr, dur: None)
+        self.cached_device_id = cached_device_id
+        self.on_device_remembered = on_device_remembered or (lambda dev_id: None)
 
         self.smart_toggle_enabled: bool = True
         self.gain: float = 3.5
@@ -245,14 +195,7 @@ class AtvvVoiceManager:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
         self._stop_flag = threading.Event()
-
-        self._device: Optional[BluetoothLEDevice] = None
-        self._service = None
-        self._session = None
-        self._tx_char = None
-        self._audio_char = None
-        self._ctl_char = None
-        self._tokens: list[tuple[object, int]] = []
+        self._ble_session = PlatformBleSession(self.on_log)
 
         self.connected_device: Optional[RemoteDeviceInfo] = None
         self.sample_rate: int = 16000
@@ -286,7 +229,7 @@ class AtvvVoiceManager:
     def stop_background(self) -> None:
         self._stop_flag.set()
         if self._loop and self._loop.is_running():
-            asyncio.run_coroutine_threadsafe(self._cleanup_ble(), self._loop)
+            asyncio.run_coroutine_threadsafe(self._ble_session.close(), self._loop)
 
     def toggle_pc_recording(self) -> None:
         """由电脑按钮或全局快捷键触发开始/停止录音。"""
@@ -306,7 +249,7 @@ class AtvvVoiceManager:
     async def _supervisor_loop(self) -> None:
         while not self._stop_flag.is_set():
             try:
-                remotes = await discover_atvv_remotes()
+                remotes = await discover_atvv_remotes(cached_id=self.cached_device_id)
                 if not remotes:
                     self.on_connection_change(False, "未找到已配对的 G9N9N 遥控器")
                     await asyncio.sleep(3.0)
@@ -321,13 +264,17 @@ class AtvvVoiceManager:
                     continue
 
                 self.connected_device = target
+                dev_id_str = str(target.address)
+                if dev_id_str != self.cached_device_id:
+                    self.cached_device_id = dev_id_str
+                    self.on_device_remembered(dev_id_str)
+
                 self.on_connection_change(True, f"{target.name} ({target.formatted_address})")
                 self.on_log(f"已连接 {target.name}，按遥控器【语音键】即可说话输入！")
 
-                # 监控连接与保活
                 while not self._stop_flag.is_set():
                     await asyncio.sleep(1.0)
-                    if not self._is_ble_alive():
+                    if not self._ble_session.is_alive():
                         self.on_log("遥控器蓝牙进入休眠或已断开，等待重连...")
                         if self._recording:
                             await self._finish_utterance(send_mic_close=False)
@@ -335,157 +282,47 @@ class AtvvVoiceManager:
 
                     if self._recording:
                         now = time.monotonic()
-                        # 最长单次录音保护 (120秒)
                         if now - self._started_at > 120.0:
                             self.on_log("已达单次最长收音时间 (120秒)，自动结束并识别")
                             await self._finish_utterance(send_mic_close=True)
                         elif now - self._last_keepalive_at >= 18.0:
                             self._last_keepalive_at = now
-                            await self._write_tx(bytes([0x0E, self._session_id]))
+                            await self._ble_session.write_tx(bytes([0x0E, self._session_id]))
 
             except Exception as exc:
                 self.on_log(f"蓝牙守护异常: {exc}")
             finally:
-                await self._cleanup_ble()
+                await self._ble_session.close()
                 self.connected_device = None
                 if not self._stop_flag.is_set():
                     self.on_connection_change(False, "等待遥控器唤醒重连...")
                     await asyncio.sleep(2.5)
 
-    def _is_ble_alive(self) -> bool:
-        if self._device is None:
-            return False
-        try:
-            return self._device.connection_status == BluetoothConnectionStatus.CONNECTED
-        except Exception:
-            return False
-
     async def _connect_device(self, info: RemoteDeviceInfo) -> bool:
-        await self._cleanup_ble()
-        dev = await BluetoothLEDevice.from_bluetooth_address_async(info.address)
-        if dev is None:
-            return False
-
-        # 先尝试 Cached 快速发现，若失败再用 Uncached
-        res = await dev.get_gatt_services_for_uuid_with_cache_mode_async(
-            ATVV_SERVICE_UUID, BluetoothCacheMode.CACHED
-        )
-        if res.status != GattCommunicationStatus.SUCCESS or len(res.services) == 0:
-            res = await dev.get_gatt_services_for_uuid_with_cache_mode_async(
-                ATVV_SERVICE_UUID, BluetoothCacheMode.UNCACHED
-            )
-        if res.status != GattCommunicationStatus.SUCCESS or len(res.services) == 0:
-            return False
-
-        svc = res.services[0]
-        session = svc.session
-        try:
-            if session.can_maintain_connection:
-                session.maintain_connection = True
-        except Exception:
-            pass
-
-        cres = await svc.get_characteristics_async()
-        if cres.status != GattCommunicationStatus.SUCCESS:
-            return False
-
-        chars = {c.uuid: c for c in cres.characteristics}
-        tx = chars.get(ATVV_TX_UUID)
-        audio = chars.get(ATVV_AUDIO_UUID)
-        ctl = chars.get(ATVV_CONTROL_UUID)
-        if not (tx and audio and ctl):
-            return False
-
         loop = asyncio.get_running_loop()
 
-        def _ctl_cb(sender, args):
-            try:
-                data = _read_ibuffer(args.characteristic_value)
-                if data:
-                    loop.call_soon_threadsafe(
-                        lambda d=data: asyncio.create_task(self._on_ctl_packet(d))
-                    )
-            except Exception:
-                pass
+        def _dispatch_ctl(data: bytes) -> None:
+            loop.call_soon_threadsafe(
+                lambda d=data: asyncio.create_task(self._on_ctl_packet(d))
+            )
 
-        def _audio_cb(sender, args):
-            try:
-                data = _read_ibuffer(args.characteristic_value)
-                if data:
-                    loop.call_soon_threadsafe(self._on_audio_packet, data)
-            except Exception:
-                pass
+        def _dispatch_audio(data: bytes) -> None:
+            loop.call_soon_threadsafe(self._on_audio_packet, data)
 
-        tok_ctl = ctl.add_value_changed(_ctl_cb)
-        tok_aud = audio.add_value_changed(_audio_cb)
-        self._tokens = [(ctl, tok_ctl), (audio, tok_aud)]
-
-        s1 = await ctl.write_client_characteristic_configuration_descriptor_async(
-            GattClientCharacteristicConfigurationDescriptorValue.NOTIFY
+        ok = await self._ble_session.connect(
+            address=info.address,
+            on_ctl=_dispatch_ctl,
+            on_audio=_dispatch_audio,
         )
-        s2 = await audio.write_client_characteristic_configuration_descriptor_async(
-            GattClientCharacteristicConfigurationDescriptorValue.NOTIFY
-        )
-        if s1 != GattCommunicationStatus.SUCCESS or s2 != GattCommunicationStatus.SUCCESS:
-            await self._cleanup_ble()
+        if not ok:
             return False
-
-        self._device = dev
-        self._service = svc
-        self._session = session
-        self._tx_char = tx
-        self._audio_char = audio
-        self._ctl_char = ctl
 
         # 发送 GET_CAPS 握手 (请求 ATVV v1.0, ADPCM 8k/16k, OnRequest+HTT)
-        await self._write_tx(bytes([0x0A, 0x01, 0x00, 0x00, 0x03, 0x03]))
+        await self._ble_session.write_tx(bytes([0x0A, 0x01, 0x00, 0x00, 0x03, 0x03]))
         return True
 
-    async def _write_tx(self, payload: bytes) -> bool:
-        if self._tx_char is None:
-            return False
-        try:
-            res = await self._tx_char.write_value_with_result_async(_make_ibuffer(payload))
-            return res.status == GattCommunicationStatus.SUCCESS
-        except Exception as exc:
-            self.on_log(f"ATVV 写入失败: {exc}")
-            return False
-
-    async def _cleanup_ble(self) -> None:
-        for ch, tok in self._tokens:
-            try:
-                ch.remove_value_changed(tok)
-            except Exception:
-                pass
-        self._tokens.clear()
-
-        if self._session is not None:
-            try:
-                if self._session.can_maintain_connection:
-                    self._session.maintain_connection = False
-            except Exception:
-                pass
-            try:
-                self._session.close()
-            except Exception:
-                pass
-
-        for obj in (self._service, self._device):
-            if obj is not None:
-                try:
-                    obj.close()
-                except Exception:
-                    pass
-
-        self._tx_char = None
-        self._audio_char = None
-        self._ctl_char = None
-        self._session = None
-        self._service = None
-        self._device = None
-
     async def _async_toggle_pc_recording(self) -> None:
-        if self._tx_char is None or not self._is_ble_alive():
+        if not self._ble_session.is_alive():
             self.on_log("遥控器当前未连接（请按一下遥控器任意键唤醒它）")
             return
 
@@ -494,7 +331,7 @@ class AtvvVoiceManager:
             await self._finish_utterance(send_mic_close=True)
         else:
             self._begin_new_buffer(pc_initiated=True)
-            ok = await self._write_tx(bytes([0x0C, 0x00]))
+            ok = await self._ble_session.write_tx(bytes([0x0C, 0x00]))
             if ok:
                 self.on_log("电脑端已开启遥控器麦克风，请对着遥控器说话...")
                 self.on_recording_state(True, "电脑触发收音中（再次点击结束）")
@@ -530,7 +367,6 @@ class AtvvVoiceManager:
 
         elif op == OPCODE_START_SEARCH:
             now = time.monotonic()
-            # 如果已经在免提/电脑开启收音中，再次按下语音键 = 停止收音并识别！
             if self._recording and (self._hands_free or self._awaiting_reopen or self._pc_initiated):
                 if now - self._started_at > 0.35:
                     self.on_log("检测到语音键再次按下，结束收音并开始识别...")
@@ -542,7 +378,7 @@ class AtvvVoiceManager:
             self._last_trigger_at = now
 
             self._begin_new_buffer(pc_initiated=False)
-            ok = await self._write_tx(bytes([0x0C, 0x00]))
+            ok = await self._ble_session.write_tx(bytes([0x0C, 0x00]))
             if ok:
                 self.on_log("检测到遥控器【语音键】按下，正在收音...")
                 self.on_recording_state(True, "按住说话中...")
@@ -570,7 +406,6 @@ class AtvvVoiceManager:
             if not self._recording:
                 return
             held_sec = time.monotonic() - self._pressed_at
-            # 智能短按切换免提：若按下不到 0.65s 就松开，自动重开麦克风进入免提长句模式
             if (
                 self.smart_toggle_enabled
                 and not self._pc_initiated
@@ -580,7 +415,7 @@ class AtvvVoiceManager:
             ):
                 self._awaiting_reopen = True
                 self.on_log("检测到短按语音键，切换为【免提连续收音】（再按一次结束）")
-                ok = await self._write_tx(bytes([0x0C, 0x00]))
+                ok = await self._ble_session.write_tx(bytes([0x0C, 0x00]))
                 if ok:
                     self.on_recording_state(True, "免提收音中（再按语音键结束）")
                     return
@@ -602,7 +437,6 @@ class AtvvVoiceManager:
         if not decoded:
             return
 
-        # 丢弃麦克风刚通电前 2 包 (约 32ms) 的静音/上电瞬态
         if self._packet_count <= 2 and all(s == 0 for s in decoded[:16]):
             return
 
@@ -622,7 +456,6 @@ class AtvvVoiceManager:
 
         self._pcm_buffer.extend(amplified)
 
-        # 计算实时音量包络供 UI 波形条展示
         if len(amplified) > 0:
             sum_sq = sum(s * s for s in amplified)
             rms = math.sqrt(sum_sq / len(amplified)) / 32768.0
@@ -638,7 +471,7 @@ class AtvvVoiceManager:
         session_id = self._session_id
 
         if send_mic_close:
-            await self._write_tx(bytes([0x0D, session_id]))
+            await self._ble_session.write_tx(bytes([0x0D, session_id]))
 
         self.on_audio_level(0.0)
         pcm = self._pcm_buffer
@@ -652,7 +485,6 @@ class AtvvVoiceManager:
             return
 
         self.on_recording_state(False, "正在识别语音...")
-        # 在独立线程中执行语音识别与文本注入，避免阻塞 BLE 循环
         threading.Thread(
             target=self.on_utterance_complete,
             args=(pcm, sr, duration),

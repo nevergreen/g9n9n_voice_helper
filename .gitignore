@@ -3,20 +3,26 @@
 venv/
 ENV/
 
-# PyInstaller build artifacts
+# PyInstaller & macOS DMG build artifacts
 build/
 dist/
 *.spec
+*.dmg
+assets/*.icns
+assets/*.ico
 
-# Local offline ASR models (auto-downloaded on first launch)
+# Local offline ASR models (auto-downloaded or cached in CI)
 models/
 
 # User runtime configuration & logs (contain local coordinates / optional API keys)
 config.json
 *.log
+*.pid
+last_utterance.wav
 .bthport_driver_reloaded
 
-# Python cache
+# Python & OS cache
 __pycache__/
 *.py[cod]
 *$py.class
+.DS_Store
